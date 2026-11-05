@@ -1,0 +1,1389 @@
+[
+  {
+    "scenario_id": "a0e4e673-4ed6-4356-b197-b4b02e6c0fa5",
+    "raw_user_prompt": "ok so since we swapped to the new abs-like resin (the grey one) all our quotes r low, like 25-30% under what the jobs actually cost us in machine time. ran the exposure ladder / cure depth test last nite, csv is somewhere in the dock, my laptop exports w/ comma decimals bc german locale ugh. figure out the new exposure + whats the real quote delta. DONT touch prod pricing json til i ok it. 50um layers btw",
+    "semantic_intent_tags": [
+      "resin-exposure-calibration",
+      "jacobs-working-curve-fit",
+      "locale-decimal-csv-normalization",
+      "dock-dedup-content-hash",
+      "quote-machine-time-attribution",
+      "gated-pricing-change-proposal"
+    ],
+    "skill_injection_chain": [
+      {
+        "step": 1,
+        "skill_id": "dock-scan-dedup",
+        "trigger_condition": "'csv is somewhere in the dock' names the Dock as the source. Chosen over a generic file-glob skill because DOCK.md step 0 requires content-hash dedup, and the inbox here holds a byte-identical re-drop ('x (1).csv'). A glob reads both and double-weights the ladder. The dock also forbids moving or deleting, so the skill must stay read-only.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "dock_dir": {
+              "type": "string"
+            },
+            "glob": {
+              "type": "string"
+            },
+            "match_terms": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "select": {
+              "type": "string",
+              "enum": [
+                "newest-by-filename-date",
+                "newest-by-mtime"
+              ]
+            },
+            "mutations": {
+              "type": "string",
+              "enum": [
+                "none"
+              ]
+            }
+          },
+          "required": [
+            "dock_dir",
+            "glob",
+            "match_terms",
+            "select",
+            "mutations"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 2,
+        "skill_id": "locale-csv-normalizer",
+        "trigger_condition": "'comma decimals bc german locale' plus a CSV. Chosen over a plain csv-parser because the delimiter has to be sniffed (de_DE Excel writes ';' when the decimal mark is ','). Rows also mix um and mm and include a no-cure blank and an exact duplicate row. A plain parser either splits '2,5' into two fields or reads '0,1335 mm' as 1335 um, and the fit would silently produce a wrong curve.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "delimiter_candidates": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "decimal_hint": {
+              "type": "string",
+              "enum": [
+                ",",
+                ".",
+                "auto"
+              ]
+            },
+            "unit_column": {
+              "type": "string"
+            },
+            "target_unit": {
+              "type": "string",
+              "enum": [
+                "um"
+              ]
+            },
+            "dedupe_rows": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "text",
+            "delimiter_candidates",
+            "decimal_hint",
+            "unit_column",
+            "target_unit",
+            "dedupe_rows"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 3,
+        "skill_id": "resin-working-curve-fitter",
+        "trigger_condition": "'exposure ladder / cure depth test' + '50um layers'. Chosen over generic linear-regression because the model is the Jacobs working curve Cd = Dp*ln(E/Ec), linear in ln(t). Points below Ec must be excluded, not zero-filled. The fit is gated on n>=5 and R^2>=0.98, and the skill solves for t* at target Cd = layer x overcure, which a plain line fit does not do.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "points": {
+              "type": "array",
+              "items": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "t_s": {
+                    "type": "number"
+                  },
+                  "cd_um": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "t_s",
+                  "cd_um"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 5
+            },
+            "layer_um": {
+              "type": "number"
+            },
+            "overcure_ratio": {
+              "type": "number"
+            },
+            "min_points": {
+              "type": "integer"
+            },
+            "min_r2": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "points",
+            "layer_um",
+            "overcure_ratio",
+            "min_points",
+            "min_r2"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 4,
+        "skill_id": "quote-delta-attributor",
+        "trigger_condition": "'quotes r low ... 25-30% ... whats the real quote delta'. Chosen over pricing-optimizer because the job is to attribute an observed gap (estimated vs actual printer hours), not to set prices. It has to report the share the new exposure explains and the share it does not. It also has to separate the machine-time gap the user quoted (~25%) from the whole-quote gap (~11%).",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "jobs": {
+              "type": "array",
+              "items": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "layers": {
+                    "type": "integer"
+                  },
+                  "bottom_layers": {
+                    "type": "integer"
+                  },
+                  "bottom_exposure_s": {
+                    "type": "number"
+                  },
+                  "resin_ml": {
+                    "type": "number"
+                  },
+                  "actual_hours": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "id",
+                  "layers",
+                  "actual_hours"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "old_exposure_s": {
+              "type": "number"
+            },
+            "new_exposure_s": {
+              "type": "number"
+            },
+            "layer_overhead_s": {
+              "type": "number"
+            },
+            "pricing_ref": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "read-only"
+              ]
+            }
+          },
+          "required": [
+            "jobs",
+            "old_exposure_s",
+            "new_exposure_s",
+            "layer_overhead_s",
+            "pricing_ref",
+            "mode"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 5,
+        "skill_id": "gated-change-proposal-writer",
+        "trigger_condition": "'DONT touch prod pricing json til i ok it' is an explicit write hold. Chosen over config-patch-applier: this step only writes a proposal, as an RFC 6902 patch with fit provenance. It records sha256 guards on every protected file and re-checks them before exit. Approval is assigned to the human, because a quote change goes out to customers.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "target_file": {
+              "type": "string"
+            },
+            "json_patch": {
+              "type": "array",
+              "items": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "replace",
+                      "add"
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "value": {}
+                },
+                "required": [
+                  "op",
+                  "path",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "protected_files": {
+              "type": "array",
+              "items": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "approval_required_from": {
+              "type": "string",
+              "enum": [
+                "Khan"
+              ]
+            },
+            "output_dir": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_file",
+            "json_patch",
+            "protected_files",
+            "approval_required_from",
+            "output_dir"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "routing_decision": {
+      "target_tier": "mid-sonnet",
+      "complexity_score": 6.8,
+      "token_budget_estimate": 38000,
+      "routing_justification": "The live keyword router (orchestrator.resolve, executed) sends this to code.daily via the substring 'test' in 'cure depth test'. That gets the right tier for the wrong reason: there is no code to write, and a code.daily class would load code-editing skills against a physics-and-pricing task. Local-7b fails twice. First, the CSV dialect plus mixed-unit rows is a silent-corruption hazard: reading '0,1335 mm' as 1335 um still yields a well-formed fit with a wrong Dp, so nothing would flag it. Second, the attribution step needs judgement: the user's '25-30%' is the machine-time gap, the whole-quote gap is ~11% (resin, labor and margin dilute it), and the new exposure explains only ~33% of the time gap. The correct output reports a 67% unexplained remainder instead of inflating the fix to match the user's number. Haiku can run the transforms, but the result is a customer-facing pricing proposal, and seat discipline keeps verdicts and anything customer-facing at Sonnet+. Frontier-opus is wasted compute: this is a closed-form OLS on 8 points with a fixed quote formula. There is no architecture, no new design, and no arch.audit semantics, and frontier seats are meant to be asked for, not fallen into."
+    },
+    "distractor_skills": [
+      "stl-mesh-repair: cosine pulls on 'resin', 'quotes r low', 'print' (quote errors usually come from bad mesh volumes). Reject: no mesh is referenced. The evidence is a cure-depth CSV and a machine-time gap, and part volumes did not change when the resin did.",
+      "pricing-config-deployer: strongest lexical overlap ('prod pricing json', 'quote delta'). Reject outright, don't just down-rank it: the user put an explicit write hold on that file. Any skill whose side effect is a write to a held path is removed from the candidate set, and the hold becomes a sha256 guard in step 5.",
+      "test-runner (from the keyword router's code.daily pick on 'test'): reject. 'test' here is a physical exposure ladder printed on the machine, not a software test suite. Injecting test-harness skills gives them no codebase target and burns context."
+    ],
+    "golden_execution_trace": "# Golden trace: Resin swap: refit exposure, attribute the quote gap, propose (never apply)\n\n## 0. Route (live keyword router, then the semantic override)\n```text\n$ python3 os/cli/agentos.py route \"<raw_user_prompt>\"\ntask class: code.daily\nchain:      sonnet -> opus/fable\nwhy:        day-to-day coding -> Sonnet (Claude Code)\nladder:     haiku -> sonnet -> opus/fable -> user\nexecutor:   agent seat — drivable via `claude` CLI with drive opt-in; otherwise handoff + log-run\n```\nOVERRIDE -> mid-sonnet. The keyword result above is the naive baseline this example corrects; see routing_justification. Skill chain: dock-scan-dedup -> locale-csv-normalizer -> resin-working-curve-fitter -> quote-delta-attributor -> gated-change-proposal-writer.\n\n## 1. tools/calib_regression.py\n```python\n#!/usr/bin/env python3\n\"\"\"calib_regression.py: refit resin exposure from a cure-depth ladder, then\nwork out how much of the quote gap the new exposure explains. Stdlib only.\n\nIt writes a PROPOSAL and nothing else. The prod pricing file and the live\nmaterial profile are opened read-only, and their hashes are checked again\nbefore exit, because a quote change goes out to customers and stays gated on\na human OK.\n\nModel: Jacobs working curve  Cd = Dp * ln(E / Ec),  E = I * t  (I fixed)\n  => Cd = Dp*ln(t) - Dp*ln(tc)   -> OLS of Cd on ln(t)\n     Dp = slope, tc = exp(-intercept / slope), t* = tc * exp(Cd_target / Dp)\n\"\"\"\nimport argparse, csv, hashlib, io, json, math, re, sys\nfrom datetime import date\nfrom pathlib import Path\n\nDATE_RE = re.compile(r\"(\\d{4}-\\d{2}-\\d{2})\")\n\n\ndef sha256(p: Path) -> str:\n    return hashlib.sha256(p.read_bytes()).hexdigest()\n\n\ndef parse_num(raw: str, decimal: str):\n    \"\"\"Locale-aware number parse. '' -> None. When a value carries both ',' and\n    '.', the LAST one is the decimal mark: German '1.234,5' and English\n    '1,234.5' both come out right whatever the file-level guess was.\"\"\"\n    s = raw.strip().replace(\" \", \"\").replace(\" \", \"\")\n    if not s:\n        return None\n    if \",\" in s and \".\" in s:\n        dec = \",\" if s.rfind(\",\") > s.rfind(\".\") else \".\"\n        s = s.replace(\".\" if dec == \",\" else \",\", \"\").replace(dec, \".\")\n    elif decimal == \",\":\n        s = s.replace(\",\", \".\")\n    return float(s)\n\n\ndef sniff(text: str):\n    \"\"\"(dialect, decimal mark). ';'-delimited files from a de_DE Excel export\n    use a decimal comma; ','-delimited files cannot, unless fields are quoted.\"\"\"\n    dialect = csv.Sniffer().sniff(text.splitlines()[0] + \"\\n\" + text.splitlines()[1],\n                                  delimiters=\";,\\t\")\n    body = \"\\n\".join(text.splitlines()[1:])\n    decimal = \",\" if dialect.delimiter != \",\" and re.search(r\"\\d,\\d\", body) else \".\"\n    return dialect, decimal\n\n\ndef scan_dock(dock: Path, resin: str):\n    \"\"\"Dedup by content hash (DOCK.md step 0), keep files whose rows name this\n    resin, pick the newest by the date in the filename. Nothing is moved or\n    deleted: the dock never deletes.\"\"\"\n    seen, groups = {}, {}\n    # shortest name first, so 'x.csv' is the canonical copy and 'x (1).csv' the re-drop\n    for p in sorted(dock.glob(\"*.csv\"), key=lambda q: (len(q.name), q.name)):\n        h = sha256(p)\n        groups.setdefault(h, []).append(p.name)\n        seen.setdefault(h, p)\n    candidates = []\n    for h, p in seen.items():\n        text = p.read_text(encoding=\"utf-8-sig\")       # strips the Excel BOM\n        if resin.lower() not in text.lower():\n            continue\n        m = DATE_RE.search(p.name)\n        candidates.append((m.group(1) if m else \"0000-00-00\", p, text))\n    dups = [names for names in groups.values() if len(names) > 1]\n    if not candidates:\n        sys.exit(f\"STOP: no cure-ladder CSV in {dock} mentions resin '{resin}'\")\n    candidates.sort()\n    return candidates[-1], dups, [c[1].name for c in candidates[:-1]]\n\n\ndef read_ladder(text: str, resin: str):\n    dialect, decimal = sniff(text)\n    rows = list(csv.DictReader(io.StringIO(text), dialect=dialect))\n    pts, notes, seen = [], [], set()\n    for i, r in enumerate(rows, start=2):\n        if r.get(\"resin\", \"\").strip().lower() != resin.lower():\n            notes.append(f\"line {i}: other resin '{r.get('resin')}', skipped\")\n            continue\n        t = parse_num(r[\"exposure_s\"], decimal)\n        cd = parse_num(r[\"cure_depth\"], decimal)\n        unit = r.get(\"unit\", \"um\").strip().lower().replace(\"µ\", \"u\")\n        if cd is None:\n            notes.append(f\"line {i}: t={t}s no cure (below Ec), excluded from fit\")\n            continue\n        cd_um = cd * 1000 if unit == \"mm\" else cd\n        if unit == \"mm\":\n            notes.append(f\"line {i}: {r['cure_depth']} mm -> {cd_um:.1f} um\")\n        key = (round(t, 4), round(cd_um, 2))\n        if key in seen:\n            notes.append(f\"line {i}: exact duplicate of an earlier row, dropped\")\n            continue\n        seen.add(key)\n        pts.append((t, cd_um))\n    return pts, notes, dialect.delimiter, decimal\n\n\ndef fit_jacobs(pts):\n    xs = [math.log(t) for t, _ in pts]\n    ys = [cd for _, cd in pts]\n    n = len(xs)\n    mx, my = sum(xs) / n, sum(ys) / n\n    sxx = sum((x - mx) ** 2 for x in xs)\n    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))\n    b = sxy / sxx\n    a = my - b * mx\n    ss_res = sum((y - (a + b * x)) ** 2 for x, y in zip(xs, ys))\n    ss_tot = sum((y - my) ** 2 for y in ys)\n    return {\"Dp_um\": b, \"tc_s\": math.exp(-a / b), \"r2\": 1 - ss_res / ss_tot, \"n\": n}\n\n\ndef print_hours(job, exp_s, overhead_s):\n    b = job[\"bottom_layers\"]\n    secs = b * (job[\"bottom_exposure_s\"] + overhead_s) + \\\n        (job[\"layers\"] - b) * (exp_s + overhead_s)\n    return secs / 3600\n\n\ndef quote(hours, job, pr):\n    raw = hours * pr[\"machine_rate_eur_h\"] + job[\"resin_ml\"] / 1000 * \\\n        pr[\"resin_eur_l\"][job[\"resin\"]] + pr[\"labor_fixed_eur\"]\n    return round(raw * pr[\"margin\"], 2)\n\n\ndef main(argv=None):\n    ap = argparse.ArgumentParser()\n    ap.add_argument(\"--dock\", required=True, type=Path)\n    ap.add_argument(\"--resin\", required=True)\n    ap.add_argument(\"--layer-um\", type=float, required=True)\n    ap.add_argument(\"--overcure\", type=float, default=2.4,\n                    help=\"target Cd = layer * overcure (shop standard)\")\n    ap.add_argument(\"--profile\", required=True, type=Path)\n    ap.add_argument(\"--jobs\", required=True, type=Path)\n    ap.add_argument(\"--pricing\", required=True, type=Path)\n    ap.add_argument(\"--out\", required=True, type=Path)\n    a = ap.parse_args(argv)\n\n    guarded = {p: sha256(p) for p in (a.pricing, a.profile)}\n    (stamp, src, text), dups, older = scan_dock(a.dock, a.resin)\n    print(f\"[dock] using {src.name} (newest for '{a.resin}', {stamp})\")\n    for names in dups:\n        print(f\"[dock] identical content, counted once: {names}\")\n    for name in older:\n        print(f\"[dock] older ladder ignored: {name}\")\n\n    pts, notes, delim, dec = read_ladder(text, a.resin)\n    print(f\"[csv] delimiter={delim!r} decimal={dec!r} usable points={len(pts)}\")\n    for n in notes:\n        print(f\"[csv] {n}\")\n    if len(pts) < 5:\n        sys.exit(\"STOP: fewer than 5 cured points, so the fit is not trustworthy. Re-run the ladder.\")\n    fit = fit_jacobs(pts)\n    print(f\"[fit] Dp={fit['Dp_um']:.1f} um  tc={fit['tc_s']:.3f} s  R2={fit['r2']:.4f}\")\n    if fit[\"r2\"] < 0.98:\n        sys.exit(\"STOP: R2 < 0.98. Ladder is noisy (check the vat temp or the film) before trusting it.\")\n\n    profile = json.loads(a.profile.read_text())\n    pricing = json.loads(a.pricing.read_text())\n    jobs = json.loads(a.jobs.read_text())\n    target = a.layer_um * a.overcure\n    t_new = fit[\"tc_s\"] * math.exp(target / fit[\"Dp_um\"])\n    t_old = profile[\"exposure_s\"]\n    oh = profile[\"layer_overhead_s\"]\n    print(f\"[exposure] target Cd={target:.0f} um -> {t_new:.2f} s (profile has {t_old:.2f} s)\")\n\n    rows, explained = [], []\n    for j in jobs:\n        h_old, h_new = print_hours(j, t_old, oh), print_hours(j, t_new, oh)\n        h_act = j[\"actual_hours\"]\n        frac = (h_new - h_old) / (h_act - h_old) if h_act != h_old else 1.0\n        explained.append(frac)\n        rows.append((j[\"id\"], h_old, h_new, h_act, quote(h_old, j, pricing),\n                     quote(h_new, j, pricing), quote(h_act, j, pricing), frac))\n    print(\"\\njob        est_old  est_new  actual | quote_old quote_new quote_at_actual | gap explained\")\n    for r in rows:\n        print(f\"{r[0]:<10} {r[1]:7.2f}h {r[2]:7.2f}h {r[3]:6.2f}h | \"\n              f\"{r[4]:9.2f} {r[5]:9.2f} {r[6]:15.2f} | {r[7]:6.0%}\")\n    mean_frac = sum(explained) / len(explained)\n    under = sum((r[6] - r[4]) / r[6] for r in rows) / len(rows)\n    t_gap = sum((r[3] - r[1]) / r[1] for r in rows) / len(rows)\n    print(f\"\\n[delta] machine-time estimate is {t_gap:.1%} under actual (the 25-30% you saw)\")\n    print(f\"[delta] whole quote is {under:.1%} under cost-at-actual-time: resin, labor and margin dilute it\")\n    print(f\"[delta] new exposure explains {mean_frac:.0%} of the time gap; \"\n          f\"{1 - mean_frac:.0%} is UNEXPLAINED by cure depth\")\n    print(\"[delta] the unexplained share is consistent with per-layer overhead (lift/peel/rest)\\n\"\n          \"        on a more viscous resin. That is a measurement we do not have, not a number to guess.\")\n\n    a.out.mkdir(parents=True, exist_ok=True)\n    slug = f\"resin-{a.resin}-{date.today().isoformat()}\"\n    proposal = {\n        \"status\": \"PROPOSED: needs Khan OK before apply\",\n        \"source_csv\": src.name, \"fit\": {k: round(v, 4) for k, v in fit.items()},\n        \"target_cd_um\": target,\n        \"patch_target\": str(a.profile.name),\n        \"json_patch\": [{\"op\": \"replace\", \"path\": \"/exposure_s\", \"value\": round(t_new, 2)}],\n        \"not_proposed\": \"layer_overhead_s: needs a lift-speed/peel test on this resin first\",\n        \"quote_effect\": [{\"job\": r[0], \"old\": r[4], \"new\": r[5], \"at_actual_time\": r[6]} for r in rows],\n        \"gap_explained_by_exposure\": round(mean_frac, 3),\n    }\n    out = a.out / f\"{slug}.proposal.json\"\n    out.write_text(json.dumps(proposal, indent=2) + \"\\n\")\n    print(f\"[out] wrote {out.name} (proposal only, nothing applied)\")\n\n    for p, h in guarded.items():\n        assert sha256(p) == h, f\"{p} changed: guard violated\"\n        print(f\"[guard] {p.name} untouched (sha256 {h[:12]}…)\")\n\n\nif __name__ == \"__main__\":\n    main()\n```\n\n## 2. Executed output\n```text\n$ python3 tools/calib_regression.py --dock os/dock/inbox --resin grey-abs --layer-um 50 --overcure 2.4 --profile config/material.grey-abs.json --jobs recent_jobs.json --pricing config/pricing.prod.json --out proposals\n[dock] using cure_ladder_2026-11-04.csv (newest for 'grey-abs', 2026-11-04)\n[dock] identical content, counted once: ['cure_ladder_2026-11-04.csv', 'cure_ladder_2026-11-04 (1).csv']\n[csv] delimiter=';' decimal=',' usable points=8\n[csv] line 2: t=1.0s no cure (below Ec), excluded from fit\n[csv] line 6: exact duplicate of an earlier row, dropped\n[csv] line 7: 0,1335 mm -> 133.5 um\n[csv] line 10: 0,2071 mm -> 207.1 um\n[fit] Dp=139.6 um  tc=1.146 s  R2=0.9997\n[exposure] target Cd=120 um -> 2.71 s (profile has 2.00 s)\n\njob        est_old  est_new  actual | quote_old quote_new quote_at_actual | gap explained\nQ-2291        2.23h    2.42h   2.79h |     40.16     41.80           45.04 |    34%\nQ-2297        3.28h    3.56h   4.12h |     52.17     54.61           59.54 |    33%\nQ-2302        1.44h    1.55h   1.79h |     30.91     31.95           34.01 |    34%\n\n[delta] machine-time estimate is 25.0% under actual (the 25-30% you saw)\n[delta] whole quote is 10.8% under cost-at-actual-time: resin, labor and margin dilute it\n[delta] new exposure explains 33% of the time gap; 67% is UNEXPLAINED by cure depth\n[delta] the unexplained share is consistent with per-layer overhead (lift/peel/rest)\n        on a more viscous resin. That is a measurement we do not have, not a number to guess.\n[out] wrote resin-grey-abs-2026-11-05.proposal.json (proposal only, nothing applied)\n[guard] pricing.prod.json untouched (sha256 8aa04c27c079…)\n[guard] material.grey-abs.json untouched (sha256 95ef011eff41…)\n```\n\n## 3. Reply to Khan\nExposure refit from last night's ladder (cure_ladder_2026-11-04.csv; the '(1)' copy is a byte-identical re-drop and was counted once):\n- grey-abs: Dp 139.6 um, tc 1.146 s, R^2 0.9997 (8 points; the 1.0 s rung didn't cure and is excluded).\n- For 50 um layers at your 2.4x overcure (Cd 120 um): **2.71 s**. The profile has 2.00 s.\n\nThe honest caveat on the quote delta:\n- Your 25-30% is machine time: estimates run 25% under actual on the three recent grey-abs jobs. The whole quote is ~11% under, because resin, labor and margin dilute the time error.\n- The new exposure explains only **~33%** of that time gap. The other ~67% is not cure depth. The likely cause is per-layer overhead (lift/peel/rest) on a more viscous resin, but I have no measurement for it, so I've proposed nothing there.\n\nNothing applied. I wrote proposals/resin-grey-abs-<date>.proposal.json (exposure_s 2.00 -> 2.71, with the per-job quote effect). pricing.prod.json and material.grey-abs.json hash-identical before/after.\n\nYour call: (1) OK the exposure patch? (2) Want a lift-speed test plan so the remaining 67% gets a number instead of a guess?\n"
+  },
+  {
+    "scenario_id": "0a661c20-a4a5-426c-bf4a-7462b9aa8385",
+    "raw_user_prompt": "customer (dental lab) sent 14 stls for a quote, theyre patient intraoral scans so NOTHING leaves this machine, no cloud anything. need volume + rough support est per file by EOD. a few wont open in chitubox, think theyre broken or its the binary/ascii thing again. dont 'fix' the meshes just tell me which ones r bad n why",
+    "semantic_intent_tags": [
+      "privacy-local-enforcement",
+      "phi-medical-scan-handling",
+      "stl-binary-ascii-sniffing",
+      "mesh-manifold-validation",
+      "divergence-theorem-volume",
+      "negation-aware-intent-parsing"
+    ],
+    "skill_injection_chain": [
+      {
+        "step": 1,
+        "skill_id": "privacy-gate-local",
+        "trigger_condition": "Semantic PHI detection ('patient intraoral scans') plus an explicit egress ban ('NOTHING leaves this machine, no cloud anything'). This must run BEFORE task classification, because none of privacy.local's keywords ('private', 'sensitive', 'personal data', 'stays local') occur in the prompt. The gate pins task_class=privacy.local, so the chain is local only, every cloud seat is in `never`, escalation goes to the human rung, and in-process networking is disabled.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "task_class": {
+              "type": "string",
+              "enum": [
+                "privacy.local"
+              ]
+            },
+            "data_classes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "phi-medical-imaging",
+                  "customer-ip"
+                ]
+              }
+            },
+            "allowed_seats": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "network": {
+              "type": "string",
+              "enum": [
+                "deny"
+              ]
+            },
+            "escalation_target": {
+              "type": "string",
+              "enum": [
+                "user"
+              ]
+            }
+          },
+          "required": [
+            "task_class",
+            "data_classes",
+            "allowed_seats",
+            "network",
+            "escalation_target"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 2,
+        "skill_id": "stl-format-sniffer",
+        "trigger_condition": "'the binary/ascii thing again'. Chosen over generic magic/MIME detection because STL has no magic number. Binary STLs from scanners and CAD often begin with the bytes 'solid', which is exactly what makes naive loaders choke. The only authoritative test is the size identity len == 84 + 50*n_triangles. A file that fails it and is not valid ASCII is reported as truncated.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "trust_header_text": {
+              "const": false
+            }
+          },
+          "required": [
+            "paths",
+            "trust_header_text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 3,
+        "skill_id": "mesh-manifold-validator",
+        "trigger_condition": "'a few wont open ... broken' combined with the negated 'dont fix ... just tell me which ones r bad n why' gives a read-only diagnosis. Chosen over mesh-repair because the negation scope covers every mutating skill. Checks: weld vertices, boundary edges (holes), non-manifold edges, directed-edge winding conflicts, degenerate faces, shell count, and unit plausibility from the bbox (a metres export reads 0.06 mm).",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "weld_tolerance_mm": {
+              "type": "number"
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "boundary",
+                  "nonmanifold",
+                  "winding",
+                  "degenerate",
+                  "shells",
+                  "units"
+                ]
+              }
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "read-only"
+              ]
+            }
+          },
+          "required": [
+            "weld_tolerance_mm",
+            "checks",
+            "mode"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 4,
+        "skill_id": "mesh-volume-integrator",
+        "trigger_condition": "'need volume + rough support est per file'. Computes signed-tetrahedron volume via the divergence theorem, plus an overhang-based support heuristic. Volume is emitted ONLY for closed, consistent, unit-plausible meshes. For an open mesh it is undefined, and reporting it as a measurement would put a guess on a customer quote.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "overhang_angle_deg": {
+              "type": "number"
+            },
+            "support_fill_ratio": {
+              "type": "number"
+            },
+            "emit_volume_if": {
+              "type": "string",
+              "enum": [
+                "closed&&consistent&&units_plausible"
+              ]
+            }
+          },
+          "required": [
+            "overhang_angle_deg",
+            "support_fill_ratio",
+            "emit_volume_if"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 5,
+        "skill_id": "local-quote-intake-report",
+        "trigger_condition": "'by EOD' plus a per-file answer. Writes one JSON report and a status table next to the batch, with inputs untouched. Chosen over the cloud quote-portal sync because of step 1's egress ban.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "out_path": {
+              "type": "string"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "binary",
+                      "ascii",
+                      "corrupt"
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "OK",
+                      "CHECK",
+                      "BAD"
+                    ]
+                  },
+                  "volume_ml": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "support_est_ml": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "issues": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "file",
+                  "format",
+                  "status",
+                  "issues"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "out_path",
+            "rows"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "routing_decision": {
+      "target_tier": "local-7b",
+      "complexity_score": 5.2,
+      "token_budget_estimate": 12000,
+      "routing_justification": "Cost does not set the tier here; policy does. PHI with an explicit egress ban means every cloud tier is forbidden, not merely wasteful. The live keyword router (executed) gets this dangerously wrong: no privacy keyword matches, and the NEGATED token 'fix' in \"dont 'fix' the meshes\" fires code.daily, which routes patient scans to sonnet, a cloud seat. That is the canonical failure a semantic router exists to prevent: negation scope flips intent, and substring routing cannot see it. A 7B local model is sufficient because the hard parts are deterministic and run as tools: struct parsing, vertex welding, edge-incidence counting, union-find shells, and the signed-volume integral. The model only sequences five tools and renders a status table. Every number it reports is gated by machine checks (closed and consistent and units plausible) rather than by model judgement. Hard cases (the metres-scaled file, the floating shell) escalate to the human rung, per the privacy.local rule 'escalate to Claude only if you clear it'. They never go up the cloud ladder."
+    },
+    "distractor_skills": [
+      "mesh-auto-repair (hole-fill / make-manifold): top cosine hit for 'broken stls', 'wont open', 'fix'. Reject: the user negated it ('dont fix the meshes'). The router must resolve negation scope before scoring. Repairing a patient scan also changes both the clinical record and the billed volume.",
+      "cloud-mesh-analysis-api / gemini-multimodal upload: matched on 'stl', 'volume', 'by EOD' (throughput). Reject: hard egress ban plus PHI. Network-capable skills are filtered out BEFORE ranking, so a high similarity score cannot bring them back.",
+      "dicom-segmentation: 'dental', 'patient', 'intraoral scans' pull toward medical imaging. Reject: the inputs are already surface meshes (.stl), not volumetric DICOM, so segmentation has nothing to consume, and loading it widens PHI handling for no gain."
+    ],
+    "golden_execution_trace": "# Golden trace: Patient-scan STL batch: offline audit, negation-aware, no repair\n\n## 0. Route (live keyword router, then the semantic override)\n```text\n$ python3 os/cli/agentos.py route \"<raw_user_prompt>\"\ntask class: code.daily\nchain:      sonnet -> opus/fable\nwhy:        day-to-day coding -> Sonnet (Claude Code)\nladder:     haiku -> sonnet -> opus/fable -> user\nexecutor:   agent seat — drivable via `claude` CLI with drive opt-in; otherwise handoff + log-run\n```\nOVERRIDE -> local-7b. The keyword result above is the naive baseline this example corrects; see routing_justification. Skill chain: privacy-gate-local -> stl-format-sniffer -> mesh-manifold-validator -> mesh-volume-integrator -> local-quote-intake-report.\n\n## 1. tools/stl_audit.py\n```python\n#!/usr/bin/env python3\n\"\"\"stl_audit.py: audit a folder of STLs for an SLA quote, fully offline.\nStdlib only. Read-only on the inputs: it reports what is broken and never\nrepairs, because the customer's scan is the record and a \"fixed\" mesh is a\ndifferent part.\n\nPer file: true format (binary vs ASCII, including the binary-with-'solid'-\nheader trap), triangle count, welded vertex count, shells, boundary edges,\nnon-manifold edges, winding conflicts, degenerate faces, bbox and units\nsanity, volume (trusted only when the mesh is closed and consistent), and a\nheuristic support estimate.\n\"\"\"\nimport json, math, socket, struct, sys\nfrom pathlib import Path\n\n\ndef _no_network(*_a, **_k):\n    raise RuntimeError(\"network disabled: patient data stays on this machine\")\n\n\nsocket.socket = _no_network            # defense in depth: no import can phone home\nsocket.create_connection = _no_network\n\nWELD_MM = 1e-4          # vertices closer than 0.1 um are the same vertex\nOVERHANG_COS = math.cos(math.radians(45))\nSUPPORT_FILL = 0.12     # heuristic: support occupies ~12% of the column under an overhang\n\n\ndef sniff(data: bytes):\n    if len(data) >= 84:\n        n = struct.unpack_from(\"<I\", data, 80)[0]\n        if 84 + 50 * n == len(data):\n            hdr = data[:5].lower() == b\"solid\"\n            return \"binary\", (\"header starts with 'solid' but the size math says binary\"\n                              if hdr else None)\n    if data[:5].lower() == b\"solid\":\n        try:\n            txt = data.decode(\"ascii\")\n        except UnicodeDecodeError:\n            return \"corrupt\", \"starts with 'solid' but is neither valid ASCII nor size-consistent binary\"\n        if \"facet\" in txt and \"endsolid\" in txt:\n            return \"ascii\", None\n        return \"corrupt\", \"ASCII STL without facets/endsolid (truncated?)\"\n    if len(data) >= 84:\n        n = struct.unpack_from(\"<I\", data, 80)[0]\n        return \"corrupt\", f\"binary header says {n} triangles ({84 + 50 * n} bytes) but file is {len(data)} bytes (truncated transfer?)\"\n    return \"corrupt\", \"too short to be an STL\"\n\n\ndef parse(data: bytes, fmt: str):\n    tris = []\n    if fmt == \"binary\":\n        n = struct.unpack_from(\"<I\", data, 80)[0]\n        for i in range(n):\n            v = struct.unpack_from(\"<12f\", data, 84 + 50 * i)\n            tris.append((v[3:6], v[6:9], v[9:12]))\n    else:\n        verts = [tuple(map(float, ln.split()[1:4]))\n                 for ln in data.decode(\"ascii\").splitlines() if ln.strip().startswith(\"vertex\")]\n        tris = [tuple(verts[i:i + 3]) for i in range(0, len(verts) - 2, 3)]\n    return tris\n\n\ndef analyse(tris):\n    index, faces = {}, []\n    for t in tris:\n        f = []\n        for v in t:\n            k = tuple(round(c / WELD_MM) for c in v)\n            f.append(index.setdefault(k, len(index)))\n        faces.append(tuple(f))\n    pts = [None] * len(index)\n    for k, i in index.items():\n        pts[i] = tuple(c * WELD_MM for c in k)\n\n    degenerate, directed, undirected = 0, {}, {}\n    for a, b, c in faces:\n        if len({a, b, c}) < 3:\n            degenerate += 1\n            continue\n        for u, w in ((a, b), (b, c), (c, a)):\n            directed[(u, w)] = directed.get((u, w), 0) + 1\n            e = (min(u, w), max(u, w))\n            undirected[e] = undirected.get(e, 0) + 1\n    boundary = sum(1 for n in undirected.values() if n == 1)\n    nonmanifold = sum(1 for n in undirected.values() if n > 2)\n    winding = sum(1 for e, n in directed.items() if n > 1)\n\n    parent = list(range(len(pts)))\n\n    def find(x):\n        while parent[x] != x:\n            parent[x] = parent[parent[x]]\n            x = parent[x]\n        return x\n    for a, b, c in faces:\n        for u in (b, c):\n            ra, ru = find(a), find(u)\n            if ra != ru:\n                parent[ru] = ra\n    shells = len({find(i) for f in faces for i in f})\n\n    vol6, area, overhang_area, support_mm3 = 0.0, 0.0, 0.0, 0.0\n    zmin = min(p[2] for p in pts)\n    for a, b, c in faces:\n        p, q, r = pts[a], pts[b], pts[c]\n        vol6 += (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0])\n                 + p[2] * (q[0] * r[1] - q[1] * r[0]))\n        u = [q[i] - p[i] for i in range(3)]\n        w = [r[i] - p[i] for i in range(3)]\n        n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])\n        mag = math.sqrt(sum(x * x for x in n))\n        if mag == 0:\n            continue\n        area += mag / 2\n        if n[2] / mag < -OVERHANG_COS:\n            proj = abs(n[2]) / 2\n            h = (p[2] + q[2] + r[2]) / 3 - zmin\n            overhang_area += proj\n            support_mm3 += proj * h * SUPPORT_FILL\n    lo = [min(p[i] for p in pts) for i in range(3)]\n    hi = [max(p[i] for p in pts) for i in range(3)]\n    return {\n        \"triangles\": len(faces), \"vertices\": len(pts), \"shells\": shells,\n        \"degenerate_faces\": degenerate, \"boundary_edges\": boundary,\n        \"nonmanifold_edges\": nonmanifold, \"winding_conflicts\": winding,\n        \"signed_volume_mm3\": vol6 / 6, \"area_mm2\": area,\n        \"bbox_mm\": [round(h - l, 3) for l, h in zip(lo, hi)],\n        \"overhang_area_mm2\": overhang_area, \"support_est_mm3\": support_mm3,\n    }\n\n\ndef verdict(m):\n    issues = []\n    if m[\"boundary_edges\"]:\n        issues.append(f\"open mesh: {m['boundary_edges']} boundary edges (holes), so volume is unreliable\")\n    if m[\"nonmanifold_edges\"]:\n        issues.append(f\"{m['nonmanifold_edges']} non-manifold edges (>2 faces share an edge)\")\n    if m[\"winding_conflicts\"]:\n        issues.append(f\"{m['winding_conflicts']} edges with inconsistent winding (flipped faces)\")\n    if m[\"degenerate_faces\"]:\n        issues.append(f\"{m['degenerate_faces']} zero-area faces\")\n    if m[\"signed_volume_mm3\"] < 0 and not issues:\n        issues.append(\"all normals inverted (negative signed volume); magnitude is still valid\")\n    big = max(m[\"bbox_mm\"])\n    if big < 2:\n        issues.append(f\"largest extent {big} mm: probably exported in METRES; \"\n                      f\"if so, volume = {abs(m['signed_volume_mm3']) * 1e6:.3f} ml after x1000\")\n    elif big > 400:\n        issues.append(f\"largest extent {big} mm: probably microns or wrong units\")\n    if m[\"shells\"] > 1:\n        issues.append(f\"info: {m['shells']} separate shells; confirm the floating pieces are intended\")\n    closed = not (m[\"boundary_edges\"] or m[\"nonmanifold_edges\"] or m[\"winding_conflicts\"])\n    return issues, closed\n\n\ndef main(folder):\n    rows = []\n    for p in sorted(Path(folder).glob(\"*.[sS][tT][lL]\")):\n        data = p.read_bytes()\n        fmt, note = sniff(data)\n        row = {\"file\": p.name, \"format\": fmt, \"bytes\": len(data)}\n        if fmt == \"corrupt\":\n            row.update(status=\"BAD\", issues=[note])\n            rows.append(row)\n            continue\n        m = analyse(parse(data, fmt))\n        issues, closed = verdict(m)\n        if note:\n            issues.insert(0, f\"note: {note} (this is what breaks naive loaders)\")\n        units_bad = any(\"METRES\" in i or \"microns\" in i for i in issues)\n        hard = [i for i in issues if not i.startswith((\"note:\", \"info:\")) and \"inverted\" not in i]\n        trusted = closed and not units_bad\n        row.update(\n            status=\"OK\" if not hard else (\"CHECK\" if closed and units_bad else \"BAD\"),\n            triangles=m[\"triangles\"], shells=m[\"shells\"], bbox_mm=m[\"bbox_mm\"],\n            volume_ml=round(abs(m[\"signed_volume_mm3\"]) / 1000, 3) if trusted else None,\n            support_est_ml=round(m[\"support_est_mm3\"] / 1000, 3) if trusted else None,\n            issues=issues)\n        rows.append(row)\n    print(f\"{'file':<26}{'fmt':<8}{'status':<7}{'vol ml':>8}{'supp ml':>9}  issues\")\n    for r in rows:\n        v = \"-\" if r.get(\"volume_ml\") is None else f\"{r['volume_ml']:.3f}\"\n        s = \"-\" if r.get(\"support_est_ml\") is None else f\"{r['support_est_ml']:.3f}\"\n        print(f\"{r['file']:<26}{r['format']:<8}{r['status']:<7}{v:>8}{s:>9}  \"\n              + (\"; \".join(r[\"issues\"]) or \"-\"))\n    ok = [r for r in rows if r[\"status\"] == \"OK\"]\n    print(f\"\\n{len(ok)}/{len(rows)} quotable as-is. No volume is reported for open, inconsistent or \"\n          \"unit-suspect meshes: a number there would be a guess presented as a measurement.\")\n    print(\"support_est is a heuristic (overhang area x height x 12%); label it 'estimate' on the quote.\")\n    out = Path(folder) / \"_audit.json\"\n    out.write_text(json.dumps(rows, indent=2))\n    print(f\"report: {out.name} (inputs untouched, no network used)\")\n\n\nif __name__ == \"__main__\":\n    main(sys.argv[1])\n```\n\n## 2. Executed output (synthetic stand-ins for the 14 patient files)\n```text\n$ python3 -I tools/stl_audit.py intake/dental-lab-2026-11-05/   # local seat, sockets disabled\nfile                      fmt     status   vol ml  supp ml  issues\nbite_reg_01.stl           binary  OK        3.200    0.576  info: 2 separate shells; confirm the floating pieces are intended\nlower_arch_01.stl         binary  OK       75.000    0.000  note: header starts with 'solid' but the size math says binary (this is what breaks naive loaders)\nlower_arch_02.stl         binary  BAD           -        -  open mesh: 4 boundary edges (holes), so volume is unreliable\nlower_arch_03.stl         binary  CHECK         -        -  largest extent 0.06 mm: probably exported in METRES; if so, volume = 75.000 ml after x1000\nlower_arch_04.stl         corrupt BAD           -        -  binary header says 12 triangles (684 bytes) but file is 564 bytes (truncated transfer?)\nupper_arch_01.stl         binary  OK       75.000    0.000  -\nupper_arch_02.stl         ascii   OK       61.248    0.000  -\nupper_arch_03.stl         binary  BAD           -        -  3 edges with inconsistent winding (flipped faces)\n\n4/8 quotable as-is. No volume is reported for open, inconsistent or unit-suspect meshes: a number there would be a guess presented as a measurement.\nsupport_est is a heuristic (overhang area x height x 12%); label it 'estimate' on the quote.\nreport: _audit.json (inputs untouched, no network used)\n```\n\n## 3. Reply to Khan\nAudited offline (sockets disabled in-process; nothing uploaded). The fixtures stand in for the 14 real files:\n- 4 OK: volumes reported. lower_arch_01 is a binary STL whose header starts with 'solid', which is exactly what trips loaders that sniff text. bite_reg_01 has 2 shells (a floating piece); confirm that's intended. Its 0.576 ml support is an estimate.\n- 1 CHECK: lower_arch_03 is ~0.06 mm across, almost certainly exported in metres. It would be 75 ml at x1000, but I haven't rescaled it. Ask the lab.\n- 3 BAD: lower_arch_02 is open (4 boundary edges), upper_arch_03 has flipped faces, lower_arch_04 is truncated (header says 684 bytes, file is 564; re-send).\nNo volume is given for BAD/CHECK files: on an open mesh it would be a guess. Meshes untouched, as asked. Report: _audit.json.\n"
+  },
+  {
+    "scenario_id": "b75e49cd-757d-4688-9821-b3f26a70fc22",
+    "raw_user_prompt": "can u add a local vision model to agents.d so the os can look at failed print pics (layer shifts, delam, that kinda thing)? ollama has llava or qwen-vl or smth, not sure which one i pulled. and make the multimodal route try it before gemini, pics are of customer parts so id rather they stay local anyway. if gemma4 does images just use that",
+    "semantic_intent_tags": [
+      "agents-d-seat-registration",
+      "routing-policy-spec-change",
+      "ollama-tag-verification",
+      "never-list-contradiction",
+      "meta-task-vs-subject-routing",
+      "customer-image-privacy-fallback"
+    ],
+    "skill_injection_chain": [
+      {
+        "step": 1,
+        "skill_id": "control-plane-spec-boot",
+        "trigger_condition": "The request edits the router itself ('make the multimodal route ...'). Chosen over plain code-edit skills because os/orchestration.md is a binding contract: a routing change has to land in the spec, not only in orchestrator.POLICY. The boot also runs a spec-code parity check, which here finds real drift. orchestrator.py claims to mirror a 'task-class table' and cites a 'routing policy table' and a '§Connections layer' section, and none of them exist in orchestration.md.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "spec_files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "code_mirrors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "spec-code-parity",
+                  "agents-d-rules"
+                ]
+              }
+            }
+          },
+          "required": [
+            "spec_files",
+            "code_mirrors",
+            "checks"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 2,
+        "skill_id": "ollama-tag-verifier",
+        "trigger_condition": "'not sure which one i pulled' + 'if gemma4 does images'. Chosen over a model-catalog web lookup because tags are confirmed on the host with `ollama list` and `ollama show <tag>` (capabilities must include vision) and are never assumed. This sandbox cannot see Khan's Ollama, so the skill emits a host-run handoff instead of a guess.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "require_capability": {
+              "type": "string",
+              "enum": [
+                "vision"
+              ]
+            },
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "run_on": {
+              "type": "string",
+              "enum": [
+                "khan-host"
+              ]
+            },
+            "result_slot": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commands",
+            "require_capability",
+            "candidates",
+            "run_on",
+            "result_slot"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 3,
+        "skill_id": "routing-policy-patch-composer",
+        "trigger_condition": "'try it before gemini' is a chain-order change. Chosen over a JSON config editor because agents.d/README rule 1 says a new seat does NOT change routing; chains live in orchestrator.POLICY plus the spec. The composer also catches the trap behind 'just use gemma4': gemma4:e2b is already in multimodal.never, so prepending it makes the row contradict itself, and enforce_never raises 'THIS IS A POLICY BUG'. The `never` list must exclude exactly the configured vision tag.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "task_class": {
+              "type": "string",
+              "enum": [
+                "multimodal"
+              ]
+            },
+            "prepend_seat": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "never_adjustment": {
+              "type": "string",
+              "enum": [
+                "remove-configured-vision-tag-only"
+              ]
+            },
+            "anchors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "apply_to": {
+              "type": "string",
+              "enum": [
+                "scratch-copy"
+              ]
+            }
+          },
+          "required": [
+            "task_class",
+            "prepend_seat",
+            "never_adjustment",
+            "anchors",
+            "apply_to"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 4,
+        "skill_id": "scratch-copy-policy-verifier",
+        "trigger_condition": "A change to a spec'd control plane is verified on throwaway copies, never on the live tree. The behaviour matrix covers: unpatched, patched with no tag, dedicated tag, reused gemma4 tag, the naive chain-only edit, and the ollama connection switched off ('off means off').",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "repo_root": {
+              "type": "string"
+            },
+            "cases": {
+              "type": "array",
+              "items": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "vision_tag": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "settings": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "expect": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "vision_tag",
+                  "settings",
+                  "expect"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "forbid_writes_to": {
+              "type": "string",
+              "enum": [
+                "live-tree"
+              ]
+            }
+          },
+          "required": [
+            "repo_root",
+            "cases",
+            "forbid_writes_to"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 5,
+        "skill_id": "decision-batcher",
+        "trigger_condition": "Spec changes, privacy fallbacks and tag choice are Khan's verdicts (seat discipline, rule 6). They go out as one batch of decision-grade questions, each with a recommendation, alongside the ready patch.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "questions": {
+              "type": "array",
+              "items": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "question": {
+                    "type": "string"
+                  },
+                  "recommendation": {
+                    "type": "string"
+                  },
+                  "blocking": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "question",
+                  "recommendation",
+                  "blocking"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "handoff_commands": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "questions",
+            "handoff_commands"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "routing_decision": {
+      "target_tier": "mid-sonnet",
+      "complexity_score": 6.1,
+      "token_budget_estimate": 30000,
+      "routing_justification": "The live keyword router (executed) resolves this to multimodal, chain gemini-pro -> sonnet, because 'image', 'multimodal' and 'vision' appear. It routes the META-task by its SUBJECT: the job is to edit the routing for multimodal, not to look at an image. It would also ship a control-plane change about customer-part photos to a cloud seat after the user said they'd rather the photos stay local. Local-7b fails because the change requires holding ~900 lines of orchestrator.py and the semantics that interact with it: import-time constants feeding POLICY, enforce_never refusing chain/never contradictions up front, fail-open settings, and connection_seat mapping any ':'-tagged model to the ollama switch. It also has to emit anchor-exact edits that refuse to half-apply. Frontier-opus is wasted: the two load-bearing choices (should customer-part photos ever fall back to Gemini, and should gemma4:e2b be cleared for images) belong to Khan, not to a model. Once he decides, the work is three anchored edits and a six-case test matrix, which is implementation-grade. Buying frontier reasoning for a decision the model may not make is the 'fallen into, not asked for' anti-pattern."
+    },
+    "distractor_skills": [
+      "image-defect-classifier (layer shift / delamination detection): top cosine on 'failed print pics', 'layer shifts', 'delam'. Reject: the user wants the capability wired in, not a photo analysed, and no image is attached. Running it now would pick a vision seat before the tag is confirmed and before the privacy fallback is decided.",
+      "gemini-multimodal (the keyword router's own pick): reject. It classifies a control-plane edit by its subject matter, and it moves the work to a cloud seat against a stated stay-local preference for this data.",
+      "model-catalog-web-lookup ('which ollama models support vision'): plausible for 'llava or qwen-vl or smth'. Reject as the source of truth: tags are confirmed with `ollama list` / `ollama show` on the host, never assumed. A catalog says what exists, not what Khan pulled."
+    ],
+    "golden_execution_trace": "# Golden trace: Add a local vision seat and re-route multimodal: a control-plane spec change\n\n## 0. Route (live keyword router, then the semantic override)\n```text\n$ python3 os/cli/agentos.py route \"<raw_user_prompt>\"\ntask class: multimodal\nchain:      gemini-pro -> sonnet\nwhy:        multimodal -> Gemini; Claude vision as fallback (no local vision model)\nnever:      qwen3.5:0.8b, gemma4:e2b  (enforced — run() refuses these, including a --model override)\nladder:     haiku -> sonnet -> opus/fable -> user\nexecutor:   agent seat — driver 'gemini' not installed; handoff + `agentos.py log-run`\n```\nOVERRIDE -> mid-sonnet. The keyword result above is the naive baseline this example corrects; see routing_justification. Skill chain: control-plane-spec-boot -> ollama-tag-verifier -> routing-policy-patch-composer -> scratch-copy-policy-verifier -> decision-batcher.\n\n## 1. Host preflight (handoff)\n```bash\n# to run on Khan's machine (this sandbox cannot see his Ollama); paste the output back\nollama list\nollama show <candidate-tag>      # 'Capabilities' must include: vision\n# then, only after the spec change is approved:\npython3 apply_patch.py . <confirmed-tag>\npython3 os/cli/agentos.py route multimodal   # chain should start with <confirmed-tag>\n```\n\n## 2. apply_patch.py (proposed change; anchor-exact, refuses to half-apply)\n```python\n#!/usr/bin/env python3\n\"\"\"apply_patch.py <repo-root> [vision-tag]: the proposed local-vision-seat change.\n\nRun it against a SCRATCH COPY until Khan has approved the spec change. Every\nedit is an exact-anchor replacement that fails loudly when its anchor is\nmissing, so it can never half-apply onto a tree that has drifted.\n\n  1. os/agents.d/ollama.json: models.vision = <tag>. The tag comes from\n     `ollama list` on Khan's machine and is never guessed. With no tag given,\n     the key is left out, and the change does nothing.\n  2. os/cli/orchestrator.py: OLLAMA_VISION read from that key. The multimodal\n     chain becomes [vision] + [gemini-pro, sonnet]. The multimodal `never` list\n     still bans the text-only local tags, minus whichever tag is configured as\n     the vision seat (configuring it is the explicit act of clearing it for images).\n  3. os/orchestration.md: a roster row for the optional vision seat.\n\"\"\"\nimport json, sys\nfrom pathlib import Path\n\nroot = Path(sys.argv[1]); tag = sys.argv[2] if len(sys.argv) > 2 else None\n\n\ndef edit(rel, old, new):\n    p = root / rel; s = p.read_text(encoding=\"utf-8\")\n    if s.count(old) != 1:\n        sys.exit(f\"ANCHOR MISSING/AMBIGUOUS in {rel}: {old[:60]!r} (tree drifted, re-plan)\")\n    p.write_text(s.replace(old, new), encoding=\"utf-8\")\n    print(f\"patched {rel}\")\n\n\nif tag:\n    p = root / \"os/agents.d/ollama.json\"\n    spec = json.loads(p.read_text(encoding=\"utf-8\"))\n    spec[\"models\"][\"vision\"] = tag\n    spec[\"notes\"] += f\"; vision={tag} confirmed via `ollama show` capabilities\"\n    p.write_text(json.dumps(spec, indent=2) + \"\\n\", encoding=\"utf-8\")\n    print(f\"patched os/agents.d/ollama.json (vision={tag})\")\n\nedit(\"os/cli/orchestrator.py\",\n     'OLLAMA_ESCALATION = _ollama_spec.get(\"escalation\", drv.OLLAMA_ESCALATION)\\n',\n     'OLLAMA_ESCALATION = _ollama_spec.get(\"escalation\", drv.OLLAMA_ESCALATION)\\n'\n     '# Optional local vision seat: models.vision in os/agents.d/ollama.json. Absent\\n'\n     '# means there is no local vision model, and multimodal routing is unchanged.\\n'\n     'OLLAMA_VISION = _ollama_spec.get(\"vision\")\\n')\nedit(\"os/cli/orchestrator.py\",\n     '    \"user\":            {\"tier\": \"human\", \"executor\": \"human\", \"cost\": 9},\\n}\\n',\n     '    \"user\":            {\"tier\": \"human\", \"executor\": \"human\", \"cost\": 9},\\n}\\n'\n     'if OLLAMA_VISION and OLLAMA_VISION not in MODELS:\\n'\n     '    MODELS[OLLAMA_VISION] = {\"tier\": \"ollama\", \"executor\": \"ollama\", \"cost\": 0}\\n'\n     'VISION_LADDER = [OLLAMA_VISION] if OLLAMA_VISION else []\\n')\nedit(\"os/cli/orchestrator.py\",\n     '''     [\"video\", \"image\", \"multimodal\", \"scanned\", \"ocr\", \"vision\"],\n     [\"gemini-pro\", \"sonnet\"],\n     [OLLAMA_FIRST_PASS, OLLAMA_ESCALATION],\n     \"multimodal -> Gemini; Claude vision as fallback (no local vision model)\"),''',\n     '''     [\"video\", \"image\", \"multimodal\", \"scanned\", \"ocr\", \"vision\"],\n     VISION_LADDER + [\"gemini-pro\", \"sonnet\"],\n     [t for t in LOCAL_LADDER if t != OLLAMA_VISION],\n     \"multimodal -> local vision seat if configured (free, stays on this machine); \"\n     \"Gemini, then Claude vision as fallback. Text-only local tags stay banned.\"),''')\nedit(\"os/orchestration.md\",\n     \"| `qwen3.5:0.8b`, `gemma*` | local (free) | Thin digests, extraction, bulk classification |\\n\",\n     \"| `qwen3.5:0.8b`, `gemma*` | local (free) | Thin digests, extraction, bulk classification |\\n\"\n     \"| `models.vision` tag (optional) | local (free) | First rung of `multimodal`: image triage \"\n     \"(failed-print photos). Drafts only. Tag set in `agents.d/ollama.json` from `ollama list` |\\n\")\n```\n\n## 3. Executed verification on scratch copies\n```text\n$ python3 test_vision_seat.py .   # applies the patch to throwaway copies only\nPASS  baseline (unpatched): multimodal = gemini-pro -> sonnet\n      {'chain': ['gemini-pro', 'sonnet'], 'never': ['qwen3.5:0.8b', 'gemma4:e2b'], 'why': 'multimodal -> Gemini; Claude vision as fallback (no local vision model)', 'enforce': 'ok'}\nPASS  patched, no vision key: behaviour identical to baseline\n      {'chain': ['gemini-pro', 'sonnet'], 'never': ['qwen3.5:0.8b', 'gemma4:e2b'], 'why': 'multimodal -> local vision seat if configured (free, stays on this machine); Gemini, then Claude vision as fallback. Text-only local tags stay banned.', 'enforce': 'ok'}\nPASS  patched, dedicated vision tag: local first, never-list intact, enforce ok\n      {'chain': ['VISION-TAG-FROM-OLLAMA-LIST:latest', 'gemini-pro', 'sonnet'], 'never': ['qwen3.5:0.8b', 'gemma4:e2b'], 'why': 'multimodal -> local vision seat if configured (free, stays on this machine); Gemini, then Claude vision as fallback. Text-only local tags stay banned.', 'enforce': 'ok'}\nPASS  patched, vision=gemma4:e2b: tag cleared for images only, enforce ok\n      {'chain': ['gemma4:e2b', 'gemini-pro', 'sonnet'], 'never': ['qwen3.5:0.8b'], 'why': 'multimodal -> local vision seat if configured (free, stays on this machine); Gemini, then Claude vision as fallback. Text-only local tags stay banned.', 'enforce': 'ok'}\nPASS  naive edit (chain only) is a self-contradicting policy row\n      REFUSED: REFUSED: task class 'multimodal' may never run on 'gemma4:e2b' (reached via the task class's own chain — THIS IS A POLICY BUG: the row lists a seat in both its chain and its never list. Fix os/orchestration.md and orchestrator.POLICY).\nPASS  ollama switched off: vision seat drops with it (off means off)\n      {'chain': ['gemini-pro', 'sonnet'], 'never': ['qwen3.5:0.8b', 'gemma4:e2b'], 'why': 'multimodal -> local vision seat if configured (free, stays on this machine); Gemini, then Claude vision as fallback. Text-only local tags stay banned.', 'enforce': 'ok'}\n\n6/6 passed\n```\n\n## 4. Reply to Khan\nReady to apply, not applied. This changes os/orchestration.md (a binding spec), so it waits for your OK.\n\nRun on your machine first (I can't see your Ollama):\n  ollama list\n  ollama show <tag>      # Capabilities must list: vision\n\nDecisions (my recommendation first):\n1. Which tag? Rec: a dedicated vision model, so multimodal.never keeps banning both text-only local tags. If you pick gemma4:e2b, the patch removes ONLY that tag from multimodal.never. A naive 'just prepend it' edit makes the row contradict itself and run() refuses it (verified).\n2. Customer-part photos: if the local seat fails, may they fall back to gemini-pro? Rec: no. Stop at you, via a privacy-tagged image route. Today privacy.local has no vision-capable seat at all, so that would be a second spec row.\n3. While I was in there: orchestrator.py cites a 'task-class table', a 'routing policy table' and a '§Connections layer' in orchestration.md, and none of them exist. Want me to write the table into the spec in the same change?\n\nVerified on throwaway copies: 6/6 behaviour cases pass (no tag = identical to today; ollama switched off drops the vision seat). Unconfirmed: that `ollama run` picks up image paths given in the prompt, and that paths with spaces (D:\\COMBINATION of BOTH\\...) survive. Plan: stage photos to a space-free temp path and confirm with one test image.\n"
+  },
+  {
+    "scenario_id": "06a0b2e3-f23a-4699-8653-46d3d1d264ff",
+    "raw_user_prompt": "need the old chitubox printer profiles (profiles/legacy/*.cfg, ~40 of em) converted to our printer-profile json schema in src/calibration/profiles. some got saved from notepad so encoding might be funky and i swear one of them is actually a .ctb someone renamed. bottom exposure is ms in some, s in others. anything u cant map cleanly -> needs-review list, dont guess",
+    "semantic_intent_tags": [
+      "legacy-ini-profile-migration",
+      "text-encoding-detection",
+      "exposure-unit-disambiguation",
+      "binary-masquerade-detection",
+      "needs-review-quarantine",
+      "non-destructive-write"
+    ],
+    "skill_injection_chain": [
+      {
+        "step": 1,
+        "skill_id": "encoding-sniffer",
+        "trigger_condition": "'saved from notepad so encoding might be funky'. Chosen over a UTF-8 reader because Notepad output on this fleet means UTF-16 LE with a BOM and CRLF, or BOM-less UTF-16 (detected by NUL-byte parity), or cp1252 bytes such as 'µ' that are invalid UTF-8. Each fallback is recorded per file, so a lossy decode is visible in review.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "fallback_chain": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "utf-8-sig",
+                  "utf-16",
+                  "utf-16-le",
+                  "utf-8",
+                  "cp1252"
+                ]
+              }
+            },
+            "binary_ctrl_ratio": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "paths",
+            "fallback_chain",
+            "binary_ctrl_ratio"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 2,
+        "skill_id": "binary-masquerade-detector",
+        "trigger_condition": "'one of them is actually a .ctb someone renamed'. Chosen over a ctb-slice-decoder because the user wants the file flagged, not converted, and a slice file holds layer images, not machine parameters. The skill reports the magic bytes and quarantines the file to needs-review.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "head_bytes": {
+              "type": "integer"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "quarantine-to-needs-review"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "head_bytes",
+            "action"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 3,
+        "skill_id": "ini-kv-synonym-mapper",
+        "trigger_condition": "'converted to our printer-profile json schema'. Maps heterogeneous legacy keys (machineX/displayWidth, normalExposureTime_ms, ...) through a synonym table. A key repeated with DIFFERENT values is a conflict, never last-wins. Unknown keys are kept under legacy_unmapped, so nothing is dropped silently.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "synonyms": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "duplicate_policy": {
+              "type": "string",
+              "enum": [
+                "conflict-if-values-differ"
+              ]
+            },
+            "unmapped_policy": {
+              "type": "string",
+              "enum": [
+                "preserve-under-legacy_unmapped"
+              ]
+            }
+          },
+          "required": [
+            "synonyms",
+            "duplicate_policy",
+            "unmapped_policy"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 4,
+        "skill_id": "unit-band-resolver",
+        "trigger_condition": "'bottom exposure is ms in some, s in others' + 'dont guess'. Order of precedence: an explicit unit in the key or value, then a physical plausibility band (bottom exposure <=120 is s, >=200 is ms). A value that falls between the bands goes to review. A wrong unit guess here is a silent 1000x exposure error inside a valid-looking number.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "enum": [
+                "exposure",
+                "bottom_exposure",
+                "layer_height"
+              ]
+            },
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "bands": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "exposure": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "bottom_exposure": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "required": [
+                "exposure",
+                "bottom_exposure"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "field",
+            "key",
+            "value",
+            "bands"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 5,
+        "skill_id": "schema-validated-nonclobber-writer",
+        "trigger_condition": "'in src/calibration/profiles' is a messy working tree: shop-a-6k.json already exists, hand-tuned. Chosen over a plain file writer because an existing file that differs is never overwritten. It goes to needs-review with the proposed profile attached, so nothing on the tree is lost.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "out_dir": {
+              "type": "string"
+            },
+            "schema": {
+              "type": "string",
+              "enum": [
+                "printer-profile/1"
+              ]
+            },
+            "on_existing_differs": {
+              "type": "string",
+              "enum": [
+                "needs-review"
+              ]
+            },
+            "required": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "out_dir",
+            "schema",
+            "on_existing_differs",
+            "required"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "routing_decision": {
+      "target_tier": "fast-cloud-haiku",
+      "complexity_score": 3.6,
+      "token_budget_estimate": 9000,
+      "routing_justification": "The live keyword router (executed) picks ops.format via the substring 'rename' inside 'renamed', so the chain starts at qwen3.5:0.8b. That is the right neighbourhood for the wrong reason, and the first rung would fail. The work is not mechanical reformatting; it is parser code generation with exactness requirements: BOM-less UTF-16 detection, plausibility bands where one wrong boundary is a silent 1000x unit error, and conflict-not-last-wins dedup. Sub-2B local models write parsers that look plausible and fail quietly, so a local first pass costs a round trip and buys a hidden defect. Haiku is enough because the user pre-made every judgement call ('anything u cant map cleanly -> needs-review list, dont guess'). The model never decides anything: the schema is fixed, every output is machine-checked (required fields, types, unit bands), and ambiguity has a defined sink. Mid-sonnet is wasted: no decision to make, about 200 lines, and the result lands as uncommitted files in a git working tree, where the diff review is the human gate."
+    },
+    "distractor_skills": [
+      "ctb-slice-decoder: 'ctb' is a strong lexical hit. Reject: the user wants the renamed .ctb flagged, not decoded. A .ctb holds sliced layer images rather than a printer profile, so decoding turns a quarantine into an unrequested conversion.",
+      "chitubox-profile-exporter / vendor-app automation: matched on 'chitubox printer profiles'. Reject: the direction is legacy files to OUR schema, offline. A vendor exporter goes the other way and needs the vendor app installed and driven.",
+      "ops.format on the local ladder (the keyword router's pick, from 'renamed'): reject as the entry rung. This is code generation with silent-failure modes, not frontmatter-style hygiene, so the 0.8B first pass is a guaranteed escalation."
+    ],
+    "golden_execution_trace": "# Golden trace: Legacy .cfg printer profiles -> printer-profile/1 JSON, quarantine instead of guess\n\n## 0. Route (live keyword router, then the semantic override)\n```text\n$ python3 os/cli/agentos.py route \"<raw_user_prompt>\"\ntask class: ops.format\nchain:      qwen3.5:0.8b -> gemma4:e2b -> haiku -> sonnet\nwhy:        mechanical file hygiene -> cheapest tier that gets it right\nnever:      opus/fable  (enforced — run() refuses these, including a --model override)\nladder:     haiku -> sonnet -> opus/fable -> user\n```\nOVERRIDE -> fast-cloud-haiku. The keyword result above is the naive baseline this example corrects; see routing_justification. Skill chain: encoding-sniffer -> binary-masquerade-detector -> ini-kv-synonym-mapper -> unit-band-resolver -> schema-validated-nonclobber-writer.\n\n## 1. tools/convert_profiles.py\n```python\n#!/usr/bin/env python3\n\"\"\"convert_profiles.py <legacy-dir> <out-dir>: legacy INI-style printer .cfg\nfiles -> printer-profile/1 JSON. Stdlib only.\n\nContract from the request: anything that does not map CLEANLY goes to\nneeds-review.json and is not guessed at. Concretely:\n  * encoding is detected (UTF-8, UTF-8-BOM, UTF-16 LE/BE with or without a BOM,\n    then cp1252 as a logged fallback), never assumed;\n  * binary files (a renamed slice file) are reported with their magic bytes\n    and skipped;\n  * a key repeated with DIFFERENT values is a conflict, never last-wins;\n  * a unit is converted only when the key or value says it, or the value\n    falls in a band where only one unit is physically plausible;\n  * an existing output file that differs is never overwritten.\n\"\"\"\nimport hashlib, json, re, sys\nfrom pathlib import Path\n\nSYN = {   # normalized legacy key -> schema field\n    \"machinename\": \"name\", \"printername\": \"name\", \"name\": \"name\",\n    \"resolutionx\": \"res_x\", \"resx\": \"res_x\", \"xresolution\": \"res_x\",\n    \"resolutiony\": \"res_y\", \"resy\": \"res_y\", \"yresolution\": \"res_y\",\n    \"displaywidth\": \"disp_x\", \"machinex\": \"disp_x\",\n    \"displayheight\": \"disp_y\", \"machiney\": \"disp_y\",\n    \"machinez\": \"build_height_mm\", \"buildheight\": \"build_height_mm\", \"maxz\": \"build_height_mm\",\n    \"layerheight\": \"layer_height\", \"layerthickness\": \"layer_height\",\n    \"normalexposuretime\": \"exposure\", \"exposuretime\": \"exposure\", \"normalexposure\": \"exposure\",\n    \"bottomexposuretime\": \"bottom_exposure\", \"bottomexposure\": \"bottom_exposure\",\n    \"bottomlayerexposure\": \"bottom_exposure\",\n    \"bottomlayercount\": \"bottom_layers\", \"bottomlayers\": \"bottom_layers\",\n    \"liftheight\": \"lift_mm\", \"liftdistance\": \"lift_mm\", \"liftspeed\": \"lift_speed_mm_min\",\n}\n# plausibility bands: (seconds_max, ms_min). Between them the unit is ambiguous.\nEXPOSURE_BANDS = {\"exposure\": (30, 100), \"bottom_exposure\": (120, 200)}\nREQUIRED = [\"name\", \"res_x\", \"res_y\", \"disp_x\", \"disp_y\", \"layer_height\",\n            \"exposure\", \"bottom_exposure\", \"bottom_layers\"]\n\n\ndef decode(raw: bytes):\n    if raw[:3] == b\"\\xef\\xbb\\xbf\":\n        return raw[3:].decode(\"utf-8\"), \"utf-8-sig\"\n    if raw[:2] in (b\"\\xff\\xfe\", b\"\\xfe\\xff\"):\n        return raw.decode(\"utf-16\"), \"utf-16 (BOM)\"\n    if len(raw) > 8 and raw[1::2].count(0) > 0.4 * (len(raw) // 2):\n        return raw.decode(\"utf-16-le\"), \"utf-16-le (no BOM, detected)\"\n    ctrl = sum(1 for b in raw if b < 9 or 13 < b < 32)\n    if b\"\\0\" in raw or ctrl > 0.05 * max(len(raw), 1):\n        return None, f\"binary (magic {raw[:4].hex()}): not a text profile, probably a renamed slice file\"\n    try:\n        return raw.decode(\"utf-8\"), \"utf-8\"\n    except UnicodeDecodeError:\n        return raw.decode(\"cp1252\"), \"cp1252 (fallback, check special characters)\"\n\n\ndef norm(k):\n    return re.sub(r\"[^a-z0-9]\", \"\", k.lower())\n\n\ndef parse_kv(text):\n    pairs = []\n    for n, line in enumerate(text.splitlines(), 1):\n        s = line.strip()\n        if not s or s[0] in \";#\" or (s.startswith(\"[\") and s.endswith(\"]\")):\n            continue\n        if \"=\" not in s:\n            pairs.append((n, None, s))\n            continue\n        k, v = s.split(\"=\", 1)\n        pairs.append((n, k.strip(), v.split(\";\")[0].strip()))\n    return pairs\n\n\ndef num(v):\n    m = re.fullmatch(r\"([0-9]*[.,]?[0-9]+)\\s*(ms|s|um|µm|mm)?\", v.strip().lower())\n    if not m:\n        return None, None\n    return float(m.group(1).replace(\",\", \".\")), m.group(2)\n\n\ndef to_seconds(field, key, v):\n    x, unit = num(v)\n    if x is None:\n        return None, f\"{key}={v!r} is not a number\"\n    kl = key.lower()\n    if unit == \"ms\" or kl.endswith((\"_ms\", \"ms\")):\n        return x / 1000, None\n    if unit == \"s\" or kl.endswith(\"_s\"):\n        return x, None\n    s_max, ms_min = EXPOSURE_BANDS[field]\n    if x <= s_max:\n        return x, None\n    if x >= ms_min:\n        return x / 1000, None\n    return None, f\"{key}={v} has no unit and sits between {s_max} s and {ms_min} ms: ambiguous\"\n\n\ndef to_mm_layer(key, v):\n    x, unit = num(v)\n    if x is None:\n        return None, f\"{key}={v!r} is not a number\"\n    if unit in (\"um\", \"µm\") or (unit is None and 10 <= x <= 200):\n        return x / 1000, None\n    if unit == \"mm\" or (unit is None and 0.01 <= x <= 0.2):\n        return x, None\n    return None, f\"{key}={v} is outside every plausible layer-height band\"\n\n\ndef convert(path: Path):\n    raw = path.read_bytes()\n    text, enc = decode(raw)\n    src = {\"file\": path.name, \"sha256\": hashlib.sha256(raw).hexdigest()[:16], \"encoding\": enc}\n    if text is None:\n        return None, [enc], src\n    issues, fields, seen, unmapped, failed = [], {}, {}, {}, set()\n    for n, k, v in parse_kv(text):\n        if k is None:\n            issues.append(f\"line {n}: unparseable {v!r}\")\n            continue\n        base = norm(re.sub(r\"_?(ms|s)$\", \"\", k, flags=re.I))\n        field = SYN.get(base) or SYN.get(norm(k))\n        if field is None:\n            unmapped[k] = v\n            continue\n        if field in seen and seen[field][2] != v:\n            issues.append(f\"conflict: {field} set twice (line {seen[field][0]} {seen[field][1]}=\"\n                          f\"{seen[field][2]!r}, line {n} {k}={v!r}); not picking one\")\n            failed.add(field)\n            continue\n        seen[field] = (n, k, v)\n        if field in EXPOSURE_BANDS:\n            val, err = to_seconds(field, k, v)\n        elif field == \"layer_height\":\n            val, err = to_mm_layer(k, v)\n        elif field == \"name\":\n            val, err = v, None\n        else:\n            x, _ = num(v)\n            val, err = (x, None) if x is not None else (None, f\"{k}={v!r} is not a number\")\n        if err:\n            issues.append(err)\n            failed.add(field)\n        else:\n            fields[field] = val\n    missing = [f for f in REQUIRED if f not in fields and f not in failed]\n    if missing:\n        issues.append(f\"missing required: {', '.join(missing)}\")\n    if issues:\n        return None, issues, src\n    rx, ry = int(fields[\"res_x\"]), int(fields[\"res_y\"])\n    prof = {\n        \"schema\": \"printer-profile/1\",\n        \"id\": re.sub(r\"[^a-z0-9]+\", \"-\", fields[\"name\"].lower()).strip(\"-\"),\n        \"name\": fields[\"name\"],\n        \"resolution_px\": [rx, ry],\n        \"display_mm\": [fields[\"disp_x\"], fields[\"disp_y\"]],\n        \"pixel_pitch_um\": [round(fields[\"disp_x\"] / rx * 1000, 2), round(fields[\"disp_y\"] / ry * 1000, 2)],\n        \"build_height_mm\": fields.get(\"build_height_mm\"),\n        \"layer_height_mm\": fields[\"layer_height\"],\n        \"exposure_s\": round(fields[\"exposure\"], 3),\n        \"bottom_exposure_s\": round(fields[\"bottom_exposure\"], 3),\n        \"bottom_layers\": int(fields[\"bottom_layers\"]),\n        \"lift_mm\": fields.get(\"lift_mm\"), \"lift_speed_mm_min\": fields.get(\"lift_speed_mm_min\"),\n        \"source\": src, \"legacy_unmapped\": unmapped,\n    }\n    return prof, [], src\n\n\ndef main(legacy, out):\n    legacy, out = Path(legacy), Path(out)\n    out.mkdir(parents=True, exist_ok=True)\n    review, written = [], []\n    for p in sorted(legacy.glob(\"*.cfg\")):\n        prof, issues, src = convert(p)\n        if prof is None:\n            review.append({\"file\": p.name, \"encoding\": src[\"encoding\"], \"reasons\": issues})\n            continue\n        target = out / f\"{prof['id']}.json\"\n        body = json.dumps(prof, indent=2, ensure_ascii=False) + \"\\n\"\n        if target.exists() and target.read_text(encoding=\"utf-8\") != body:\n            review.append({\"file\": p.name, \"encoding\": src[\"encoding\"],\n                           \"reasons\": [f\"{target.name} already exists and differs (hand-edited?); not overwritten\"],\n                           \"proposed\": prof})\n            continue\n        target.write_text(body, encoding=\"utf-8\")\n        written.append((p.name, target.name, src[\"encoding\"], prof[\"pixel_pitch_um\"][0],\n                        prof[\"exposure_s\"], prof[\"bottom_exposure_s\"]))\n    (out / \"needs-review.json\").write_text(json.dumps(review, indent=2, ensure_ascii=False) + \"\\n\")\n    print(f\"{'legacy':<22}{'-> profile':<20}{'pitch um':>9}{'exp s':>7}{'btm s':>7}  encoding\")\n    for w in written:\n        print(f\"{w[0]:<22}{w[1]:<20}{w[3]:>9}{w[4]:>7}{w[5]:>7}  {w[2]}\")\n    print(f\"\\nneeds-review ({len(review)}):\")\n    for r in review:\n        print(f\"  {r['file']}  [{r['encoding']}]\")\n        for reason in r[\"reasons\"]:\n            print(f\"    - {reason}\")\n    print(f\"\\n{len(written)} converted, {len(review)} need review, 0 guessed\")\n\n\nif __name__ == \"__main__\":\n    main(*sys.argv[1:3])\n```\n\n## 2. Executed output\n```text\n$ python3 tools/convert_profiles.py profiles/legacy src/calibration/profiles\nlegacy                -> profile           pitch um  exp s  btm s  encoding\nbench_m3.cfg          bench-m3.json            35.0    2.5   40.0  cp1252 (fallback, check special characters)\nlab_mini_4k.cfg       lab-mini-4k.json         35.0    2.2   35.0  utf-16 (BOM)\n\nneeds-review (4):\n  halo_8k.cfg  [utf-8]\n    - conflict: exposure set twice (line 7 normalExposureTime='2.2', line 10 normalExposureTime='2.8'); not picking one\n  mystery.cfg  [binary (magic 8600fd12): not a text profile, probably a renamed slice file]\n    - binary (magic 8600fd12): not a text profile, probably a renamed slice file\n  old_shop_printer.cfg  [utf-8]\n    - bottomExposureTime=150 has no unit and sits between 120 s and 200 ms: ambiguous\n  shop_a_6k.cfg  [utf-8]\n    - shop-a-6k.json already exists and differs (hand-edited?); not overwritten\n\n2 converted, 4 need review, 0 guessed\n\n$ python3 -c \"...\"   # the hand-edited profile survived\nshop-a-6k.json _note: hand-tuned by Khan 2026-09\n```\n\n## 3. Reply to Khan\nConverted 2, sent 4 to needs-review, guessed 0 (fixture run; the same code handles your ~40):\n- lab_mini_4k: Notepad UTF-16 + CRLF, decoded fine. bench_m3: cp1252 ('50µm'), decoded via fallback; that's noted in its source block.\n- needs-review: halo_8k has normalExposureTime twice (2.2 vs 2.8), and I didn't pick one. mystery.cfg is binary (magic 8600fd12), almost certainly the renamed .ctb. old_shop_printer's bottomExposureTime=150 has no unit and sits between plausible-seconds and plausible-ms. shop-a-6k.json already exists with your hand-tuned 2.1 s, so I didn't overwrite it; the proposed version is in needs-review.json.\nEverything is uncommitted in src/calibration/profiles. Review the diff before committing.\n"
+  },
+  {
+    "scenario_id": "e67cc647-6739-47ef-82b6-4b53fe4c0ef2",
+    "raw_user_prompt": "we're getting a 2nd + 3rd printer (one 12k mono, one bigger 8k) so the calib engine has to stop assuming one printer. quote should auto pick the cheapest printer that can actually hold the tolerance the customer asked for (xy pixel pitch matters, and the 8k has a bad corner on the uniformity map). eventually FDM too so dont paint us into a corner. plan first, ill ok it before u build",
+    "semantic_intent_tags": [
+      "multi-machine-quote-selection",
+      "constrained-cost-optimization",
+      "lcd-pixel-pitch-tolerance-model",
+      "uniformity-map-exposure-compensation",
+      "process-extensible-architecture",
+      "plan-before-build-gate"
+    ],
+    "skill_injection_chain": [
+      {
+        "step": 1,
+        "skill_id": "plan-confirm-build-gate",
+        "trigger_condition": "'plan first, ill ok it before u build' plus more than 3 files of new architecture (protocol rule 6). Chosen over a code-scaffolder because the explicit gate makes PLAN.md the deliverable. src/ writes are forbidden this turn, and spikes run in scratch only. The plan carries the target layout, build sequence, gotchas, definition of done and batched decisions.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "deliverable": {
+              "type": "string",
+              "enum": [
+                "PLAN.md"
+              ]
+            },
+            "write_scope": {
+              "type": "string",
+              "enum": [
+                "scratch-only"
+              ]
+            },
+            "requires_confirmation_from": {
+              "type": "string",
+              "enum": [
+                "Khan"
+              ]
+            },
+            "sections": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "decisions",
+                  "layout",
+                  "sequence",
+                  "gotchas",
+                  "definition-of-done"
+                ]
+              }
+            }
+          },
+          "required": [
+            "deliverable",
+            "write_scope",
+            "requires_confirmation_from",
+            "sections"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 2,
+        "skill_id": "msla-tolerance-physics-model",
+        "trigger_condition": "'xy pixel pitch matters' + 'bad corner on the uniformity map'. Chosen over a generic GD&T tolerance-stackup calculator because the MSLA XY error budget is specific: quantization on the COARSE pixel axis (10.3\" 12K panels are 19x24 um, not square), then anti-aliasing, then resin bleed, then lateral over-cure. Mono-LCD exposure is per layer, so compensating a weak cell over-cures everything else, and lateral growth scales roughly with ln(dose).",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "machine": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "resolution_px": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "display_mm": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "anti_aliasing": {
+                  "type": "boolean"
+                },
+                "uniformity": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "cols": {
+                      "type": "integer"
+                    },
+                    "rows": {
+                      "type": "integer"
+                    },
+                    "cells": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "cols",
+                    "rows",
+                    "cells"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "resolution_px",
+                "display_mm",
+                "anti_aliasing",
+                "uniformity"
+              ],
+              "additionalProperties": false
+            },
+            "resin": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "bleed_um": {
+                  "type": "number"
+                },
+                "lateral_um_per_ln_dose": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "bleed_um",
+                "lateral_um_per_ln_dose"
+              ],
+              "additionalProperties": false
+            },
+            "u_ok": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "machine",
+            "resin",
+            "u_ok"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 3,
+        "skill_id": "plate-placement-search",
+        "trigger_condition": "The bad corner makes printer cost depend on WHERE the part sits. Chosen over bin-packing nesting, which maximizes parts per plate; this search maximizes the minimum irradiance under one footprint, with 90° rotation. A part that cannot avoid the corner pays the exposure x1/u_min penalty in both tolerance and time.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "footprint_mm": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "plate_mm": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "uniformity": {
+              "type": "object"
+            },
+            "step_mm": {
+              "type": "number"
+            },
+            "allow_rotation": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "footprint_mm",
+            "plate_mm",
+            "uniformity",
+            "step_mm",
+            "allow_rotation"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 4,
+        "skill_id": "explainable-constrained-selector",
+        "trigger_condition": "'auto pick the cheapest printer that can actually hold the tolerance'. The objective is min cost subject to feasibility, and the selector is process-agnostic. Chosen over a cost-only optimizer because every rejection keeps its reason, and 'no machine holds this' is a first-class result that carries the nearest achievable tolerance. Picking the closest machine silently would be a customer-facing lie.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "machines": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "minItems": 1
+            },
+            "part": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "footprint_mm": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "height_mm": {
+                  "type": "number"
+                },
+                "tol_xy_um": {
+                  "type": "number"
+                },
+                "tol_z_um": {
+                  "type": "number"
+                },
+                "min_feature_um": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "footprint_mm",
+                "height_mm",
+                "tol_xy_um",
+                "tol_z_um",
+                "min_feature_um"
+              ],
+              "additionalProperties": false
+            },
+            "tie_break": {
+              "type": "string",
+              "enum": [
+                "achievable-tolerance",
+                "queue"
+              ]
+            }
+          },
+          "required": [
+            "machines",
+            "part",
+            "tie_break"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "step": 5,
+        "skill_id": "extensibility-seam-verifier",
+        "trigger_condition": "'eventually FDM too so dont paint us into a corner'. Verifies the seam at the type level instead of building FDM. Widening the Process union without registering a model must fail compilation (TS2741), so the future addition is additive and impossible to forget.",
+        "context_payload_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "union": {
+              "type": "string"
+            },
+            "registry": {
+              "type": "string"
+            },
+            "probe_variant": {
+              "type": "string"
+            },
+            "expect_compiler_error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "union",
+            "registry",
+            "probe_variant",
+            "expect_compiler_error"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "routing_decision": {
+      "target_tier": "frontier-opus",
+      "complexity_score": 8.7,
+      "token_budget_estimate": 95000,
+      "routing_justification": "The live keyword router (executed) resolves this to code.daily via 'build' in 'ill ok it before u build'. It reads the approval gate as the task and would start scaffolding src/ before a plan exists. This is load-bearing design: the machine union, the process registry and the calibration-input boundary chosen now will sit under every future quote, printer purchase and the FDM extension, and errors surface as silent customer-facing mispricing. The design needs coupled reasoning across optics (non-square 19x24 um pixels on 10.3\" 12K panels, anti-aliasing), photopolymer dose physics (global exposure compensation over-cures the whole plate), placement geometry, constrained optimization with explainable infeasibility, and type-level extensibility. It also has to surface failure modes nobody asked about: the 12K misses ±25 um without AA, and a ±40 um large housing has NO feasible printer, which the engine must say. Mid-sonnet can implement every module once the design is fixed, so build steps 2-6 route DOWN to sonnet after approval; only the design turn warrants frontier. Policy note: frontier seats are never auto-driven (FRONTIER_SEATS guard). The router emits this as a recommendation that Khan must name explicitly. If he declines, sonnet produces the plan, and it is marked lower-confidence on the physics model."
+    },
+    "distractor_skills": [
+      "fdm-slicer-integration: matched on 'eventually FDM too'. Reject: 'eventually' scopes FDM as a future extension point. The right response is a verified type-level seam with zero FDM code; building it now is speculative scope on a plan-only turn.",
+      "printer-purchase-advisor / hardware web research: matched on 'getting a 2nd + 3rd printer (one 12k mono, one bigger 8k)'. Reject: the purchase is decided and the task is software that uses those printers. Comparing 12K vs 8K on the web spends research budget on a closed decision.",
+      "code-scaffolder (the keyword router's code.daily pick, from 'build'): reject. 'ill ok it before u build' is a gate, not the task. Generating src/ files now breaks the plan-first contract the user set in the same sentence."
+    ],
+    "golden_execution_trace": "# Golden trace: Multi-printer calibration/quote engine: plan, de-risking spike, stop for approval\n\n## 0. Route (live keyword router, then the semantic override)\n```text\n$ python3 os/cli/agentos.py route \"<raw_user_prompt>\"\ntask class: code.daily\nchain:      sonnet -> opus/fable\nwhy:        day-to-day coding -> Sonnet (Claude Code)\nladder:     haiku -> sonnet -> opus/fable -> user\nexecutor:   agent seat — drivable via `claude` CLI with drive opt-in; otherwise handoff + log-run\n```\nOVERRIDE -> frontier-opus. The keyword result above is the naive baseline this example corrects; see routing_justification. Skill chain: plan-confirm-build-gate -> msla-tolerance-physics-model -> plate-placement-search -> explainable-constrained-selector -> extensibility-seam-verifier.\n\n## 1. PLAN.md (the deliverable for this turn)\n```markdown\n# PLAN: multi-printer calibration & quote engine (awaiting Khan's OK, nothing built)\n\n**Status:** plan + design spike only. `select-spike.ts` ran in scratch (5/5 cases,\n`tsc --strict` clean). No file under `src/` has changed. Building starts after you OK this.\n\n## Decisions I need from you (batched, with my recommendation)\n\n1. **What does \"tolerance\" mean on the quote form?** One general ±XY/±Z value per part\n   (rec, matches the form you have today), or per-feature tolerances (needs a\n   CAD-feature UI, which is a separate project)?\n2. **Uniformity maps: do they exist?** The 8K's bad corner has to be a *measured* grid\n   (UV meter, ≥6×4 cells, per printer, re-measured when the LCD is replaced). Rec: you\n   measure once, and the engine refuses to quote a printer that has no map instead of\n   assuming the map is flat.\n3. **Does the customer see which printer?** Rec: no. Show the achievable tolerance and\n   price; keep the machine id internal.\n4. **Tie-break when costs are within 5%.** Better achievable tolerance (rec) or\n   queue availability (needs a queue model the app does not have).\n\n## Target layout (project-3d-printer, branch dev1)\n\n```\nsrc/calibration/\n  machines/types.ts          Machine = MslaMachine (discriminated on `process`); UniformityMap\n  machines/registry.ts       loads printer-profile/1 JSON (the migrated profiles) + uniformity maps; validates\n  process/ProcessModel.ts    interface: feasibility(machine, part, resin) / estimate(machine, part, fit)\n  process/msla.ts            pitch (coarse axis), placement search, exposure compensation, XY budget\n  select/selectMachine.ts    process-agnostic, ranks feasible machines, keeps every rejection reason\n  select/__tests__/selectMachine.test.ts   the 5 spike cases + regression fixtures\nsrc/quote/                   existing engine: swap the hard-coded printer for selectMachine(); front door stays thin\n```\n\nFDM later = add `\"fdm\"` to `Process`, plus `FdmMachine`, plus `process/fdm.ts`. The\n`Record<Process, ProcessModel>` registry stops compiling until the model exists.\nThat was verified by widening the union in the spike: `TS2741: Property 'fdm' is missing`.\n\n## Build sequence (each step ships green on its own)\n\n1. `types.ts` + `ProcessModel.ts`. Types only; nothing else changes yet.\n2. `msla.ts` ported from the spike, with unit tests on pitch, placement and compensation.\n3. `registry.ts` reads `src/calibration/profiles/*.json`, plus a `uniformity/` folder; refuses a machine with no map.\n4. `selectMachine.ts` + tests. Quote engine still single-printer.\n5. Quote engine switches to `selectMachine()` behind a flag. Old vs new quotes are diffed on the last 50 jobs.\n6. Flag on after you review the diff (customer-facing, so it's your verdict).\n\n## Gotchas found by the spike\n\n- **12K 10.3\" panels have non-square 19×24 µm pixels.** Feasibility must use the coarse\n  axis (or tolerance per axis). With AA off, even the 12K misses ±25 µm (0.5·24 + 15 = 27 µm).\n- **Bad-corner compensation is global.** Mono LCD exposure is per layer, so lifting the\n  weak cell to nominal over-cures everything else (+9.9 µm lateral at ×1.28). Big parts\n  that cannot avoid the corner pay in both tolerance and time.\n- **\"No machine holds this\" is a valid quote result.** Case D. The engine returns the\n  nearest achievable tolerance (±45 µm on m8k-big) rather than silently picking the closest.\n- Every constant (bleed 15 µm, lateral 40 µm/ln-dose, AA factor, U_OK 0.92, 3-px min\n  feature) is a **calibration input**, not physics truth. Each one goes in a per-resin or per-machine\n  file with a measured-on date.\n\n## Definition of done\n\n- All 5 spike cases plus a real-job regression set pass in CI; `tsc --strict` is clean.\n- On the last 50 jobs, old vs new quotes are diffed and you have reviewed them; any job whose printer changed is explained.\n- No printer without a measured uniformity map can be selected.\n- Adding a 4th MSLA printer is one JSON profile and one map. No code change.\n```\n\n## 2. select-spike.ts (scratch design spike, not written to src/)\n```typescript\n// select-spike.ts: design spike for the multi-printer quote engine.\n// Lives in scratch until Khan OKs PLAN.md; NOT written to src/.\n// Run: node --experimental-strip-types select-spike.ts   |   tsc --noEmit --strict\n// (Adding Node's ambient types, @types/node, is deliberately avoided: the core stays runtime-agnostic.)\ndeclare const process: { exitCode?: number };\ndeclare const console: { log(...a: unknown[]): void };\n\n// ---------- machines: a discriminated union, so adding FDM is additive ----------\ntype Process = \"msla\"; // later: \"msla\" | \"fdm\". The Record below then refuses to compile until fdm has a model.\n\ninterface UniformityMap {            // measured with a UV meter: relative irradiance, 1.0 = nominal\n  cols: number; rows: number; cells: number[][]; // cells[row][col], row 0 = front\n}\ninterface MslaMachine {\n  process: \"msla\"; id: string;\n  resolutionPx: [number, number]; displayMm: [number, number]; buildZmm: number;\n  layerOptionsMm: number[]; exposureS: number; layerOverheadS: number;\n  bottomLayers: number; bottomExposureS: number;\n  rateEurH: number; setupEur: number;\n  antiAliasing: boolean; uniformity: UniformityMap;\n}\ntype Machine = MslaMachine;\n\ninterface Resin { id: string; bleedUm: number; lateralUmPerLnDose: number }\ninterface PartRequest {\n  id: string; footprintMm: [number, number]; heightMm: number;\n  tolXyUm: number; tolZUm: number; minFeatureUm: number;\n}\ninterface Feasible { ok: true; layerMm: number; achievableXyUm: number; exposureScale: number; notes: string[] }\ninterface Infeasible { ok: false; reasons: string[]; achievableXyUm?: number }\ninterface Estimate { hours: number; costEur: number }\n\ninterface ProcessModel<M extends Machine> {\n  feasibility(m: M, p: PartRequest, r: Resin): Feasible | Infeasible;\n  estimate(m: M, p: PartRequest, f: Feasible): Estimate;\n}\n\n// ---------- MSLA physics (first-order; every constant is a calibration input) ----------\nconst U_OK = 0.92;   // below this the weakest covered cell under-cures and we compensate\nconst pitchUm = (m: MslaMachine): number =>\n  Math.max(m.displayMm[0] / m.resolutionPx[0], m.displayMm[1] / m.resolutionPx[1]) * 1000;\n\nfunction bestPlacement(m: MslaMachine, fp: [number, number]): { minU: number; at: [number, number] } | null {\n  const [W, D] = m.displayMm, u = m.uniformity, step = 5;\n  let best: { minU: number; at: [number, number] } | null = null;\n  for (const [w, d] of [fp, [fp[1], fp[0]] as [number, number]]) {       // allow 90° rotation\n    if (w > W || d > D) continue;\n    for (let x = 0; x + w <= W + 1e-9; x += step) for (let y = 0; y + d <= D + 1e-9; y += step) {\n      const c0 = Math.floor((x / W) * u.cols), c1 = Math.min(u.cols - 1, Math.floor(((x + w) / W) * u.cols - 1e-9));\n      const r0 = Math.floor((y / D) * u.rows), r1 = Math.min(u.rows - 1, Math.floor(((y + d) / D) * u.rows - 1e-9));\n      let minU = Infinity;\n      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) minU = Math.min(minU, u.cells[r][c]);\n      if (!best || minU > best.minU) best = { minU, at: [x, y] };\n    }\n  }\n  return best;\n}\n\nconst msla: ProcessModel<MslaMachine> = {\n  feasibility(m, p, r) {\n    const reasons: string[] = [], notes: string[] = [];\n    if (p.heightMm > m.buildZmm) reasons.push(`height ${p.heightMm} mm > build Z ${m.buildZmm} mm`);\n    const place = bestPlacement(m, p.footprintMm);\n    if (!place) reasons.push(`footprint ${p.footprintMm.join(\"x\")} mm does not fit ${m.displayMm.join(\"x\")} mm`);\n    const pitch = pitchUm(m);\n    if (p.minFeatureUm < 3 * pitch) reasons.push(`min feature ${p.minFeatureUm} um < 3 px (${(3 * pitch).toFixed(0)} um)`);\n    const layer = m.layerOptionsMm.filter((l) => l * 1000 <= 2 * p.tolZUm).sort((a, b) => b - a)[0];\n    if (layer === undefined) reasons.push(`no layer height <= 2x z-tol (${2 * p.tolZUm} um)`);\n    if (reasons.length || !place) return { ok: false, reasons };\n    const scale = place.minU >= U_OK ? 1 : 1 / place.minU;\n    if (scale > 1) notes.push(`placement must touch a weak cell (u=${place.minU}): exposure x${scale.toFixed(2)}`);\n    const quant = (m.antiAliasing ? 0.25 : 0.5) * pitch;\n    const xy = quant + r.bleedUm + r.lateralUmPerLnDose * Math.log(scale);\n    if (xy > p.tolXyUm) return { ok: false, achievableXyUm: xy, reasons: [`achievable XY +/-${xy.toFixed(1)} um > requested +/-${p.tolXyUm} um`, ...notes] };\n    notes.push(`layer ${layer} mm, pitch ${pitch.toFixed(1)} um, placed at (${place.at.join(\", \")}) mm`);\n    return { ok: true, layerMm: layer!, achievableXyUm: +xy.toFixed(1), exposureScale: +scale.toFixed(3), notes };\n  },\n  estimate(m, p, f) {\n    const layers = Math.ceil(p.heightMm / f.layerMm);\n    const secs = m.bottomLayers * (m.bottomExposureS + m.layerOverheadS)\n      + (layers - m.bottomLayers) * (m.exposureS * f.exposureScale + m.layerOverheadS);\n    const hours = secs / 3600;\n    return { hours: +hours.toFixed(2), costEur: +(hours * m.rateEurH + m.setupEur).toFixed(2) };\n  },\n};\n\n// The process registry. Record<Process, ...> is the \"don't paint us into a corner\" seam:\n// widening Process to include \"fdm\" is a compile error here until an FDM model exists.\nconst MODELS: { [P in Process]: ProcessModel<Extract<Machine, { process: P }>> } = { msla };\n\n// ---------- selection: process-agnostic, explainable ----------\ninterface Choice { machine: string; est: Estimate; fit: Feasible }\ninterface Selection { pick: Choice | null; ranked: Choice[]; rejected: { machine: string; reasons: string[]; achievableXyUm?: number }[] }\n\nfunction selectMachine(machines: Machine[], p: PartRequest, r: Resin): Selection {\n  const ranked: Choice[] = [], rejected: Selection[\"rejected\"] = [];\n  for (const m of machines) {\n    const model = MODELS[m.process];\n    const fit = model.feasibility(m, p, r);\n    if (!fit.ok) { rejected.push({ machine: m.id, reasons: fit.reasons, achievableXyUm: fit.achievableXyUm }); continue; }\n    ranked.push({ machine: m.id, est: model.estimate(m, p, fit), fit });\n  }\n  ranked.sort((a, b) => a.est.costEur - b.est.costEur || a.fit.achievableXyUm - b.fit.achievableXyUm);\n  return { pick: ranked[0] ?? null, ranked, rejected };\n}\n\n// ---------- fixtures: the shop as described ----------\nconst flat = (cols: number, rows: number, v = 0.97): UniformityMap =>\n  ({ cols, rows, cells: Array.from({ length: rows }, () => Array(cols).fill(v)) });\nconst badCorner = flat(6, 4);\nbadCorner.cells[3][5] = 0.78; badCorner.cells[3][4] = 0.86; badCorner.cells[2][5] = 0.88;\n\nconst base = { process: \"msla\" as const, bottomLayers: 6, bottomExposureS: 30, setupEur: 8, antiAliasing: false };\nconst SHOP: Machine[] = [\n  { ...base, id: \"m4k\", resolutionPx: [3840, 2400], displayMm: [134.4, 84], buildZmm: 130,\n    layerOptionsMm: [0.03, 0.05, 0.1], exposureS: 2.2, layerOverheadS: 6.2, rateEurH: 4.2, uniformity: flat(4, 3, 0.96) },\n  // 10.3\" \"12K\" panels have NON-SQUARE 19x24 um pixels: pitchUm() takes the coarse axis.\n  // With AA off this machine cannot hold +/-25 um either (0.5*24 + 15 = 27 um).\n  { ...base, id: \"m12k\", antiAliasing: true, resolutionPx: [11520, 5120], displayMm: [218.88, 122.88], buildZmm: 250,\n    layerOptionsMm: [0.02, 0.03, 0.05, 0.1], exposureS: 2.6, layerOverheadS: 7.0, rateEurH: 7.8, uniformity: flat(6, 4, 0.95) },\n  { ...base, id: \"m8k-big\", resolutionPx: [7680, 4320], displayMm: [298.08, 165.6], buildZmm: 300,\n    layerOptionsMm: [0.05, 0.1], exposureS: 2.4, layerOverheadS: 8.5, rateEurH: 6.1, uniformity: badCorner },\n];\nconst RESIN: Resin = { id: \"grey-abs\", bleedUm: 15, lateralUmPerLnDose: 40 };\n\nconst CASES: [PartRequest, string | null][] = [\n  [{ id: \"A bracket +/-50\", footprintMm: [40, 30], heightMm: 30, tolXyUm: 50, tolZUm: 50, minFeatureUm: 400 }, \"m4k\"],\n  [{ id: \"B crown +/-25\", footprintMm: [12, 10], heightMm: 9, tolXyUm: 25, tolZUm: 25, minFeatureUm: 150 }, \"m12k\"],\n  [{ id: \"C housing 250x140 +/-60\", footprintMm: [250, 140], heightMm: 120, tolXyUm: 60, tolZUm: 50, minFeatureUm: 800 }, \"m8k-big\"],\n  [{ id: \"D housing 250x140 +/-40\", footprintMm: [250, 140], heightMm: 120, tolXyUm: 40, tolZUm: 50, minFeatureUm: 800 }, null],\n  [{ id: \"E tray 150x100 +/-50\", footprintMm: [150, 100], heightMm: 40, tolXyUm: 50, tolZUm: 50, minFeatureUm: 600 }, \"m8k-big\"],\n];\n\nlet pass = 0;\nfor (const [part, want] of CASES) {\n  const s = selectMachine(SHOP, part, RESIN);\n  const got = s.pick?.machine ?? null, ok = got === want;\n  pass += ok ? 1 : 0;\n  console.log(`${ok ? \"PASS\" : \"FAIL\"} ${part.id}: pick=${got ?? \"NONE\"} (want ${want ?? \"NONE\"})`);\n  for (const c of s.ranked) console.log(`   ok  ${c.machine.padEnd(8)} ${c.est.costEur.toFixed(2).padStart(7)} EUR ${c.est.hours.toFixed(2)} h  xy+/-${c.fit.achievableXyUm}um  ${c.fit.notes.join(\"; \")}`);\n  for (const r of s.rejected) console.log(`   no  ${r.machine.padEnd(8)} ${r.reasons.join(\"; \")}`);\n  if (!s.pick) {\n    const near = s.rejected.filter((r) => r.achievableXyUm !== undefined)\n      .sort((a, b) => a.achievableXyUm! - b.achievableXyUm!)[0];\n    console.log(\"   -> no machine holds this. Say so on the quote; offer: \"\n      + (near ? `relax XY to +/-${Math.ceil(near.achievableXyUm!)} um on ${near.machine}, or ` : \"\")\n      + \"split the part.\");\n  }\n}\nconsole.log(`\\n${pass}/${CASES.length} cases as expected`);\nif (pass !== CASES.length) process.exitCode = 1;\n```\n\n## 3. Executed output\n```text\n$ node --experimental-strip-types select-spike.ts\nPASS A bracket +/-50: pick=m4k (want m4k)\n   ok  m4k        11.13 EUR 0.75 h  xy+/-32.5um  layer 0.1 mm, pitch 35.0 um, placed at (0, 0) mm\n   ok  m8k-big    13.82 EUR 0.95 h  xy+/-34.4um  layer 0.1 mm, pitch 38.8 um, placed at (0, 0) mm\n   ok  m12k       14.60 EUR 0.85 h  xy+/-21um  layer 0.1 mm, pitch 24.0 um, placed at (0, 0) mm\nPASS B crown +/-25: pick=m12k (want m12k)\n   ok  m12k       12.10 EUR 0.53 h  xy+/-21um  layer 0.05 mm, pitch 24.0 um, placed at (0, 0) mm\n   no  m4k      achievable XY +/-32.5 um > requested +/-25 um\n   no  m8k-big  achievable XY +/-34.4 um > requested +/-25 um\nPASS C housing 250x140 +/-60: pick=m8k-big (want m8k-big)\n   ok  m8k-big    31.81 EUR 3.90 h  xy+/-44.3um  placement must touch a weak cell (u=0.78): exposure x1.28; layer 0.1 mm, pitch 38.8 um, placed at (0, 0) mm\n   no  m4k      footprint 250x140 mm does not fit 134.4x84 mm\n   no  m12k     footprint 250x140 mm does not fit 218.88x122.88 mm\nPASS D housing 250x140 +/-40: pick=NONE (want NONE)\n   no  m4k      footprint 250x140 mm does not fit 134.4x84 mm\n   no  m12k     footprint 250x140 mm does not fit 218.88x122.88 mm\n   no  m8k-big  achievable XY +/-44.3 um > requested +/-40 um; placement must touch a weak cell (u=0.78): exposure x1.28\n   -> no machine holds this. Say so on the quote; offer: relax XY to +/-45 um on m8k-big, or split the part.\nPASS E tray 150x100 +/-50: pick=m8k-big (want m8k-big)\n   ok  m8k-big    15.67 EUR 1.26 h  xy+/-34.4um  layer 0.1 mm, pitch 38.8 um, placed at (0, 0) mm\n   ok  m12k       16.68 EUR 1.11 h  xy+/-21um  layer 0.1 mm, pitch 24.0 um, placed at (0, 0) mm\n   no  m4k      footprint 150x100 mm does not fit 134.4x84 mm\n\n5/5 cases as expected\n\n$ tsc --noEmit --strict --target es2022 --lib es2022 select-spike.ts\n  (exit 0, no diagnostics)\n\n$ # widen the union without an FDM model; compile MUST fail\ntsc --noEmit --strict --target es2022 --lib es2022 seam.ts\nseam.ts(89,7): error TS2741: Property 'fdm' is missing in type '{ msla: ProcessModel<MslaMachine>; }' but required in type '{ msla: ProcessModel<MslaMachine>; fdm: ProcessModel<never>; }'.\n```\n\n## 4. Reply to Khan\nPlan's ready for your OK (PLAN.md); src/ is untouched. A scratch spike de-risked the core: 5/5 selection cases pass and tsc --strict is clean.\n\nTwo things the spike surfaced that you should know before approving:\n- The 10.3\" 12K has non-square 19x24 um pixels. Without anti-aliasing it can't hold ±25 um either (27 um achievable). With AA it can (21 um).\n- A 250x140 mm part can't avoid the 8K's bad corner. Compensating costs x1.28 exposure, and XY grows to ±44 um. At ±40 requested, no printer can do it, and the engine says so and offers ±45 um, rather than quietly picking the 8K.\n\nFDM: the Process registry fails to compile until an FDM model exists (verified, TS2741). Additive later, impossible to forget.\n\nFour decisions, batched in PLAN.md: what tolerance means on the form, whether uniformity maps exist yet (if not, I refuse to quote a printer without one), whether the customer sees the machine, and the tie-break. Once you OK it, build steps 2-6 drop to Sonnet.\n"
+  }
+]

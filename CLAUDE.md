@@ -60,6 +60,7 @@ Any AI agent reading this file should follow these rules.
 ├── NOTICE                # Third-party notices (forked skills)
 ├── index.md              # Catalog of every wiki page
 ├── log.md                # Chronological log of ingests and edits
+├── STATE.md              # Session briefing — now: objective, status, next steps
 │
 ├── wiki/                 # All AI-maintained knowledge (yours — ships empty)
 │   ├── entities/         # Concrete things — projects, people, products
@@ -84,6 +85,8 @@ Any AI agent reading this file should follow these rules.
 │   ├── cli/              # The CLI (stdlib; pypdf optional): agentos.py (entry)
 │   │                     #   + orchestrator.py + drivers.py + settings.py
 │   │                     #   + extract.py + dockyard.py + librarian.py
+│   ├── evals/            # Ground-truth router/skill-injector datasets + the runnable
+│   │                     #   golden traces that regenerate them (build_dataset.py)
 │   └── ui/               # Local management UI (Next.js, localhost:4123)
 │
 ├── raw/                  # Immutable source material, fully ingested
